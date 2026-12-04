@@ -4,6 +4,8 @@
 
 [English](README.md)
 
+[![Latest release](https://img.shields.io/github/v/release/realwya/marksweep?label=download)](https://github.com/realwya/marksweep/releases/latest)
+
 MarkSweep 是一个 Chrome MV3 扩展，用 Tinder 卡片的方式整理你的 X（Twitter）书签：全量同步到本地，逐张滑动卡片决定保留 / 已读 / 删除，最后限流清空垃圾箱。**本地优先、零 API 费用**——复用浏览器登录态，数据不上传任何服务器。
 
 ## 功能
@@ -14,12 +16,16 @@ MarkSweep 是一个 Chrome MV3 扩展，用 Tinder 卡片的方式整理你的 X
 - **三态管理**：未处理 / 已读 / 垃圾箱；已读支持导出 JSON 与还原。
 - **安全清空垃圾箱**：二次确认后串行执行取消收藏，自适应间隔 0.4–0.9s（接近限流时放慢到 1.5–3.0s），每 40 条冷却一次，支持即时暂停/继续与断点续传。已删除项写入 tombstone，重新同步不会"复活"。
 
-## 安装（本地加载）
+## 安装
 
-1. `npm install && npm run build`
-2. Chrome 打开 `chrome://extensions`，开启右上角"开发者模式"
-3. 点击"加载已解压的扩展程序"，选择 `.output/chrome-mv3` 目录
+无需 Node.js，直接下载预构建包：
+
+1. 从 [最新 Release](https://github.com/realwya/marksweep/releases/latest) 下载 `marksweep-<版本号>-chrome.zip` 并**解压**
+2. Chrome（或任意 Chromium 浏览器）打开 `chrome://extensions`，开启右上角"开发者模式"
+3. 点击"加载已解压的扩展程序"，选择**解压后的文件夹**（包含 `manifest.json` 的那一层）
 4. 登录 x.com → 点击扩展图标 → "同步 X 书签" → 完成后"打开分拣工作台"
+
+> 扩展尚未上架 Chrome 商店，Chrome 启动时可能弹出"停用开发者模式扩展程序"提示，忽略并保留即可。更新时下载新版 zip 覆盖文件夹内容，再到 `chrome://extensions` 点击刷新按钮。
 
 ## 开发
 
@@ -30,6 +36,8 @@ npm run build    # 产物在 .output/chrome-mv3
 npm run zip      # 发布 zip
 npx tsc --noEmit # 类型检查（build 不做类型检查）
 ```
+
+如需运行自己构建的版本，按上面相同步骤加载 `.output/chrome-mv3` 目录即可。
 
 技术栈：[WXT](https://wxt.dev) + React 19 + Tailwind CSS v4 + Dexie（IndexedDB）。
 

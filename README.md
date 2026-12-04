@@ -4,6 +4,8 @@
 
 [中文文档](README.zh-CN.md)
 
+[![Latest release](https://img.shields.io/github/v/release/realwya/marksweep?label=download)](https://github.com/realwya/marksweep/releases/latest)
+
 MarkSweep is a Chrome extension (Manifest V3) that helps you triage your X (Twitter) bookmarks Tinder-style: sync them all locally, swipe through cards to keep / read / trash, then empty the trash with rate-limited unbookmarking. **Local-first, zero API cost** — it reuses your browser's logged-in session and never uploads your data anywhere.
 
 ## Features
@@ -14,12 +16,16 @@ MarkSweep is a Chrome extension (Manifest V3) that helps you triage your X (Twit
 - **Three states** — unprocessed / read / trash. Read items can be exported as JSON or restored.
 - **Safe trash emptying** — after a double confirmation, unbookmarks run serially with adaptive jitter (0.4–0.9s, slowing to 1.5–3.0s near rate limits), a cooldown every 40 items, instant pause/resume, and checkpointed progress. Deleted items become tombstones so re-sync can't resurrect them.
 
-## Install (load unpacked)
+## Install
 
-1. `npm install && npm run build`
-2. Open `chrome://extensions` in Chrome and enable **Developer mode** (top right)
-3. Click **Load unpacked** and select the `.output/chrome-mv3` directory
+No Node.js needed — grab the prebuilt zip:
+
+1. Download `marksweep-<version>-chrome.zip` from the [latest release](https://github.com/realwya/marksweep/releases/latest) and **unzip it**
+2. Open `chrome://extensions` in Chrome (or any Chromium browser) and enable **Developer mode** (top right)
+3. Click **Load unpacked** and select the **unzipped folder** (the one containing `manifest.json`)
 4. Log in to x.com → click the extension icon → **Sync bookmarks** → open the triage workbench when done
+
+> Since the extension isn't on the Chrome Web Store yet, Chrome may show a "Disable developer mode extensions" notice on startup — just dismiss it and keep the extension enabled. To update, download the newer zip, replace the folder contents, and hit the reload button on `chrome://extensions`.
 
 ## Development
 
@@ -30,6 +36,8 @@ npm run build    # production build → .output/chrome-mv3
 npm run zip      # release zip
 npx tsc --noEmit # typecheck (the build does not typecheck)
 ```
+
+To run your own build, load `.output/chrome-mv3` as an unpacked extension (same steps as above).
 
 Stack: [WXT](https://wxt.dev) + React 19 + Tailwind CSS v4 + Dexie (IndexedDB).
 
