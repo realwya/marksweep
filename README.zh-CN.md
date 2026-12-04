@@ -8,6 +8,9 @@
 
 **本地优先、零 API 费用**——直接复用浏览器登录态，所有数据不出本机。
 
+<img width="5760" height="3240" alt="MarkSweep min" src="https://github.com/user-attachments/assets/007a898b-69cc-43e0-831e-c8e658b16321" />
+
+
 ## 核心功能
 
 - **全量本地同步**：将全部 X 书签同步到本地存储；后续支持增量同步，绝不覆盖本地分拣进度。
