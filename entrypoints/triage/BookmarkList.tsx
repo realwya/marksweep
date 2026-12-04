@@ -5,7 +5,7 @@ import { db } from '../../src/db/db';
 import type { BookmarkItem } from '../../src/core/types';
 import { useI18n } from '../../src/i18n/react';
 import { Icon } from './components/Icons';
-import { Avatar, CompactRowAttachments, hasVisibleText, RichText } from './components/TweetParts';
+import { Avatar, CompactRowAttachments, hasVisibleText, RichText, safeHttpUrl } from './components/TweetParts';
 import type { UnbookmarkQueueState } from './useUnbookmarkQueue';
 
 type Mode = 'read' | 'trash';
@@ -39,11 +39,13 @@ const BookmarkRow = memo(function BookmarkRow({
           <Icon name="restore" className="h-3.5 w-3.5 text-zinc-500" />
           <span>{t.restore}</span>
         </button>
-        <a href={b.tweetUrl} target="_blank" rel="noreferrer"
-          className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50/70 px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900">
-          <span>{t.original}</span>
-          <Icon name="externalLink" className="h-3 w-3" />
-        </a>
+        {safeHttpUrl(b.tweetUrl) && (
+          <a href={safeHttpUrl(b.tweetUrl)!} target="_blank" rel="noreferrer"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50/70 px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900">
+            <span>{t.original}</span>
+            <Icon name="externalLink" className="h-3 w-3" />
+          </a>
+        )}
       </div>
     </article>
   );
@@ -305,11 +307,12 @@ export default function BookmarkList({ mode, queue }: { mode: Mode; queue?: Unbo
 
       {isTrash && confirming && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4 backdrop-blur-xs" onClick={() => setConfirming(false)}>
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-zinc-950/10" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="empty-trash-title"
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-zinc-950/10" onClick={(e) => e.stopPropagation()}>
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 ring-1 ring-rose-500/15">
               <Icon name="alert" className="h-5 w-5" />
             </div>
-            <h3 className="mt-4 text-lg font-bold tracking-tight text-zinc-950">{t.confirmEmptyTitle}</h3>
+            <h3 id="empty-trash-title" className="mt-4 text-lg font-bold tracking-tight text-zinc-950">{t.confirmEmptyTitle}</h3>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600">
               {t.confirmEmptyLead}{' '}
               <span className="font-bold tabular-nums text-rose-600">{rows.length}</span>{' '}

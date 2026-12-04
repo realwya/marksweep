@@ -1,25 +1,16 @@
 import { db } from '../src/db/db';
-import type { TweetContent } from '../src/core/types';
+import type { SyncPhase, SyncStatus, TweetContent } from '../src/core/types';
 import { computeBookmarkOrder } from '../src/core/x-parser';
+import {
+  extractDeleteQueryId,
+  isBookmarksUrl,
+  isLiveSyncStatus,
+  prioritizeBundles,
+} from '../src/core/sync-utils';
 
 const QID_TTL_MS = 12 * 3600 * 1000;
 const TOMBSTONE_GRACE_MS = 24 * 3600 * 1000;
-
-const isAbsTwimgJsUrl = (raw: unknown): raw is string => {
-  if (typeof raw !== 'string') return false;
-  try {
-    const u = new URL(raw);
-    return u.protocol === 'https:' && u.hostname === 'abs.twimg.com' && u.pathname.endsWith('.js');
-  } catch {
-    return false;
-  }
-};
-
-const prioritizeBundles = (urls: unknown[]): string[] => {
-  const score = (u: string) =>
-    /\/main\.[^/]+\.js/i.test(u) ? 0 : /bookmark/i.test(u) ? 1 : /client-web/i.test(u) ? 2 : 3;
-  return [...new Set(urls.filter(isAbsTwimgJsUrl))].sort((a, b) => score(a) - score(b));
-};
+const BUNDLE_FETCH_CONCURRENCY = 4;
 
 const isFromExtensionPage = (sender: chrome.runtime.MessageSender): boolean =>
   sender.id === chrome.runtime.id && Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
@@ -47,17 +38,33 @@ async function discoverDeleteQueryId(urls: unknown[], force = false): Promise<vo
     const s = await chrome.storage.session.get(['deleteQueryId', 'qidAt']);
     if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;
   }
-  for (const url of prioritizeBundles(urls).slice(0, 40)) {
-    try {
-      const text = await (await fetch(url)).text();
-      const m =
-        text.match(/queryId\s*:\s*"([^"]+)"[^}]{0,200}operationName\s*:\s*"DeleteBookmark"/) ||
-        text.match(/operationName\s*:\s*"DeleteBookmark"[^}]*?queryId\s*:\s*"([^"]+)"/);
-      if (m) {
-        await chrome.storage.session.set({ deleteQueryId: m[1], qidAt: Date.now() });
-        return;
-      }
-    } catch { /* ignore */ }
+
+  const candidates = prioritizeBundles(urls).slice(0, 40);
+  if (candidates.length === 0) return;
+
+  const ac = new AbortController();
+  let foundQid: string | null = null;
+
+  for (let i = 0; i < candidates.length && !foundQid; i += BUNDLE_FETCH_CONCURRENCY) {
+    const batch = candidates.slice(i, i + BUNDLE_FETCH_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (url) => {
+        if (foundQid || ac.signal.aborted) return;
+        try {
+          const res = await fetch(url, { signal: ac.signal });
+          if (!res.ok) return;
+          const qid = extractDeleteQueryId(await res.text());
+          if (qid && !foundQid) {
+            foundQid = qid;
+            ac.abort();
+          }
+        } catch { /* ignore aborted or failed bundle fetches */ }
+      }),
+    );
+  }
+
+  if (foundQid) {
+    await chrome.storage.session.set({ deleteQueryId: foundQid, qidAt: Date.now() });
   }
 }
 
@@ -69,12 +76,50 @@ async function ensureQueryId(force = false): Promise<void> {
     if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;
   }
   try {
-    const html = await (await fetch('https://x.com/', { credentials: 'include' })).text();
+    const res = await fetch('https://x.com/', { credentials: 'include' });
+    if (!res.ok) return;
+    const html = await res.text();
     await discoverDeleteQueryId(html.match(/https:\/\/abs\.twimg\.com\/[^"'\\ )]+\.js/g) || [], force);
   } catch { /* ignore */ }
 }
 
 export default defineBackground(() => {
+  let pendingSyncCleanup: (() => void) | null = null;
+
+  const watchSyncTabComplete = (targetTabId: number) => {
+    pendingSyncCleanup?.();
+    const cleanup = () => {
+      chrome.tabs.onUpdated.removeListener(listener);
+      clearTimeout(timer);
+      if (pendingSyncCleanup === cleanup) pendingSyncCleanup = null;
+    };
+    const listener = async (tid: number, info: { status?: string }) => {
+      if (tid !== targetTabId || info.status !== 'complete') return;
+      cleanup();
+      const s = await chrome.storage.session.get(['syncRequestedAt', 'syncTabId']);
+      const stillPending = Boolean(
+        s.syncRequestedAt &&
+        Date.now() - (s.syncRequestedAt as number) < 90_000 &&
+        (s.syncTabId == null || s.syncTabId === targetTabId),
+      );
+      if (stillPending) {
+        await chrome.storage.session.remove(['syncRequestedAt', 'syncTabId']);
+        chrome.tabs.sendMessage(targetTabId, { kind: 'start-sync' }).catch(() => {});
+      }
+    };
+    const timer = setTimeout(cleanup, 30_000);
+    chrome.tabs.onUpdated.addListener(listener);
+    pendingSyncCleanup = cleanup;
+  };
+
+  chrome.tabs.onRemoved.addListener((removedTabId) => {
+    chrome.storage.session.get('syncStatus').then(({ syncStatus }) => {
+      if (syncStatus && (syncStatus as SyncStatus).tabId === removedTabId) {
+        chrome.storage.session.remove('syncStatus').catch(() => {});
+      }
+    }).catch(() => {});
+  });
+
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       switch (msg?.kind) {
@@ -153,6 +198,19 @@ export default defineBackground(() => {
           await discoverDeleteQueryId(Array.isArray(msg.urls) ? msg.urls : []);
           return { ok: true };
         }
+        case 'sync-status': {
+          if (!isFromXContentScript(sender)) return { error: 'unauthorized sender' };
+          const status: SyncStatus = {
+            phase: msg.phase as SyncPhase,
+            captured: Number(msg.captured) || 0,
+            added: Number(msg.added) || 0,
+            pages: Number(msg.pages) || 0,
+            tabId: sender.tab?.id ?? null,
+            updatedAt: Date.now(),
+          };
+          await chrome.storage.session.set({ syncStatus: status });
+          return { ok: true };
+        }
         case 'ensure-qid': {
           if (!isFromExtensionPage(sender)) return { error: 'unauthorized sender' };
           await ensureQueryId(Boolean(msg.force));
@@ -170,9 +228,20 @@ export default defineBackground(() => {
         }
         case 'start-sync': {
           if (!isFromExtensionPage(sender)) return { error: 'unauthorized sender' };
+          const { syncStatus } = await chrome.storage.session.get('syncStatus');
+          if (isLiveSyncStatus(syncStatus) && syncStatus.tabId != null) {
+            try {
+              const activeTab = await chrome.tabs.get(syncStatus.tabId);
+              if (activeTab?.id != null) {
+                await chrome.tabs.update(activeTab.id, { active: true });
+                if (activeTab.windowId != null) await chrome.windows.update(activeTab.windowId, { focused: true });
+                return { ok: true, focusedExisting: true };
+              }
+            } catch { /* tab no longer exists */ }
+          }
           const url = 'https://x.com/i/bookmarks';
           const tabs = await chrome.tabs.query({ url: 'https://x.com/*' });
-          const bm = tabs.find((t) => t.url && (t.url.includes('/i/bookmarks') || t.url.includes('/i/history')));
+          const bm = tabs.find((t) => isBookmarksUrl(t.url));
           let tabId = bm?.id;
           if (tabId != null) {
             await chrome.storage.session.set({ syncRequestedAt: Date.now(), syncTabId: tabId });
@@ -184,24 +253,7 @@ export default defineBackground(() => {
             await chrome.storage.session.set({ syncRequestedAt: Date.now(), syncTabId: tabId ?? null });
           }
           if (tabId != null) {
-            const targetTabId = tabId;
-            const listener = async (tid: number, info: { status?: string }) => {
-              if (tid === targetTabId && info.status === 'complete') {
-                chrome.tabs.onUpdated.removeListener(listener);
-                const s = await chrome.storage.session.get(['syncRequestedAt', 'syncTabId']);
-                const stillPending = Boolean(
-                  s.syncRequestedAt &&
-                  Date.now() - (s.syncRequestedAt as number) < 90000 &&
-                  (s.syncTabId == null || s.syncTabId === targetTabId),
-                );
-                if (stillPending) {
-                  await chrome.storage.session.remove(['syncRequestedAt', 'syncTabId']);
-                  chrome.tabs.sendMessage(targetTabId, { kind: 'start-sync' }).catch(() => {});
-                }
-              }
-            };
-            chrome.tabs.onUpdated.addListener(listener);
-            setTimeout(() => chrome.tabs.onUpdated.removeListener(listener), 30000);
+            watchSyncTabComplete(tabId);
           }
           return { ok: true };
         }
@@ -209,7 +261,7 @@ export default defineBackground(() => {
           if (!isFromXContentScript(sender)) return { error: 'unauthorized sender' };
           const { syncRequestedAt, syncTabId } = await chrome.storage.session.get(['syncRequestedAt', 'syncTabId']);
           const tabMatches = syncTabId == null || sender.tab?.id === syncTabId;
-          const fresh = Boolean(tabMatches && syncRequestedAt && Date.now() - (syncRequestedAt as number) < 90000);
+          const fresh = Boolean(tabMatches && syncRequestedAt && Date.now() - (syncRequestedAt as number) < 90_000);
           if (fresh) await chrome.storage.session.remove(['syncRequestedAt', 'syncTabId']);
           return { sync: fresh };
         }

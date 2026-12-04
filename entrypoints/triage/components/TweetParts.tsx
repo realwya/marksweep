@@ -241,7 +241,8 @@ export function ImageLightbox({ url, onClose }: { url: string | null; onClose: (
   const safeUrl = safeImageUrl(url);
   if (!safeUrl) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-xs" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label={t.closePreview}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-xs" onClick={onClose}>
       <button type="button" onClick={onClose} aria-label={t.closePreview}
         className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20">
         <Icon name="close" className="h-5 w-5" />

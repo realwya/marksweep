@@ -22,6 +22,7 @@ export interface UnbookmarkQueueState {
   resumeInterrupted: () => void;
   pause: () => void;
   clearInterrupted: () => void;
+  reset: () => void;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -187,6 +188,19 @@ export function useUnbookmarkQueue(): UnbookmarkQueueState {
     chrome.storage.local.set({ queueProgress: { active: false, done: 0 } }).catch(() => {});
   }, []);
 
+  const reset = useCallback(() => {
+    if (runningLockRef.current) return;
+    doneRef.current = 0;
+    setPhase('idle');
+    setDone(0);
+    setTotal(0);
+    setReason('');
+    setCooldown(0);
+    setInterrupted(0);
+    setDeletedIds(EMPTY_SET);
+    chrome.storage.local.set({ queueProgress: { active: false, done: 0 } }).catch(() => {});
+  }, []);
+
   return {
     phase,
     done,
@@ -200,5 +214,6 @@ export function useUnbookmarkQueue(): UnbookmarkQueueState {
     resumeInterrupted,
     pause,
     clearInterrupted,
+    reset,
   };
 }

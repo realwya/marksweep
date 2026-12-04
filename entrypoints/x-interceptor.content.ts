@@ -1,4 +1,5 @@
 import { buildPageUrl, parseBookmarksPayload } from '../src/core/x-parser';
+import { isAbsTwimgJsUrl, isBookmarksPath } from '../src/core/sync-utils';
 
 // MAIN 世界脚本：拦截 x.com Bookmarks GraphQL 响应并复用请求模板沿 cursor 增量/深度翻页同步
 export default defineContentScript({
@@ -7,7 +8,6 @@ export default defineContentScript({
   runAt: 'document_start',
   main() {
     const TARGET_ORIGIN = window.location.origin;
-    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
     let port: MessagePort | null = null;
     const pendingOut: Record<string, unknown>[] = [];
@@ -19,16 +19,6 @@ export default defineContentScript({
       }
     };
 
-    const isAbsTwimgJsUrl = (raw: string): boolean => {
-      try {
-        const u = new URL(raw);
-        return u.protocol === 'https:' && u.hostname === 'abs.twimg.com' && u.pathname.endsWith('.js');
-      } catch {
-        return false;
-      }
-    };
-
-    const isBookmarksPath = () => /^\/i\/(bookmarks|history)(?:\/|$)/.test(window.location.pathname);
     let scriptsSent = false;
     const sendScripts = (force = false) => {
       if (scriptsSent && !force) return;
@@ -40,7 +30,7 @@ export default defineContentScript({
       }
       post({ type: 'scripts', urls: [...urls].filter(isAbsTwimgJsUrl) });
     };
-    if (isBookmarksPath()) setTimeout(() => sendScripts(false), 4000);
+    if (isBookmarksPath(window.location.pathname)) setTimeout(() => sendScripts(false), 4000);
 
     let batchSeq = 0;
     const pendingAcks = new Map<number, (ack: { added: number; total: number }) => void>();
@@ -63,6 +53,9 @@ export default defineContentScript({
 
     let lastItemsAt = 0;
     let capturedTotal = 0;
+    let scrollTimer: number | null = null;
+    let scrollAddedTotal = 0;
+
     const handleJson = (json: any) => {
       try {
         const { items } = parseBookmarksPayload(json);
@@ -70,7 +63,13 @@ export default defineContentScript({
         sendScripts(false);
         lastItemsAt = Date.now();
         capturedTotal += items.length;
-        post({ type: 'bookmarks', items });
+        if (scrollTimer !== null) {
+          postBookmarksWithAck(items).then((ack) => {
+            scrollAddedTotal += ack.added;
+          });
+        } else {
+          post({ type: 'bookmarks', items });
+        }
       } catch { /* ignore */ }
     };
 
@@ -94,7 +93,7 @@ export default defineContentScript({
         const req = args[0];
         const url = typeof req === 'string' ? req : req instanceof URL ? req.href : (req as Request)?.url;
         const method = String(args[1]?.method || (req instanceof Request ? req.method : 'GET')).toUpperCase();
-        if (url && method === 'GET' && isBookmarksApi(url)) {
+        if (url && method === 'GET' && isBookmarksApi(url) && res.ok) {
           const rawHeaders = args[1]?.headers ?? (req instanceof Request ? req.headers : undefined);
           template = { url, headers: normalizeHeaders(rawHeaders) };
           res.clone().json().then(handleJson).catch(() => {});
@@ -103,17 +102,18 @@ export default defineContentScript({
       return res;
     } as typeof window.fetch;
 
+    const xhrMeta = new WeakMap<XMLHttpRequest, { url: string; method: string }>();
     const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: any, ...rest: any[]) {
-      (this as any).__xbtUrl = String(url);
-      (this as any).__xbtMethod = String(method || 'GET').toUpperCase();
+      xhrMeta.set(this, { url: String(url), method: String(method || 'GET').toUpperCase() });
       return (origOpen as any).call(this, method, url, ...rest);
     } as typeof XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, ...args: any[]) {
       this.addEventListener('load', () => {
         try {
-          if ((this as any).__xbtMethod === 'GET' && isBookmarksApi((this as any).__xbtUrl || '')) {
+          const meta = xhrMeta.get(this);
+          if (meta && meta.method === 'GET' && isBookmarksApi(meta.url) && this.status >= 200 && this.status < 300) {
             handleJson(JSON.parse(this.responseText));
           }
         } catch { /* ignore */ }
@@ -123,17 +123,52 @@ export default defineContentScript({
 
     const INCREMENTAL_STOP_PAGES = 2;
     let syncing = false;
+    let stopRequested = false;
+    let wakeSleep: (() => void) | null = null;
+
+    const sleepAbortable = (ms: number) =>
+      new Promise<void>((resolve) => {
+        if (stopRequested) { resolve(); return; }
+        const done = () => {
+          if (wakeSleep === onAbort) wakeSleep = null;
+          clearTimeout(timer);
+          resolve();
+        };
+        const onAbort = () => done();
+        wakeSleep = onAbort;
+        const timer = window.setTimeout(done, ms);
+      });
+
+    const stopSync = () => {
+      if (!syncing && scrollTimer === null) return;
+      stopRequested = true;
+      syncing = false;
+      wakeSleep?.();
+      if (scrollTimer !== null) {
+        clearInterval(scrollTimer);
+        scrollTimer = null;
+        post({ type: 'sync-state', state: 'stopped', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0 });
+      }
+    };
+
     const scrollSync = () => {
+      scrollAddedTotal = 0;
       post({ type: 'sync-state', state: 'start', mode: 'scroll' });
       const started = Date.now();
       lastItemsAt = started;
-      const timer = setInterval(() => {
+      scrollTimer = window.setInterval(() => {
+        if (stopRequested) {
+          if (scrollTimer !== null) { clearInterval(scrollTimer); scrollTimer = null; }
+          syncing = false;
+          post({ type: 'sync-state', state: 'stopped', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0 });
+          return;
+        }
         if (document.body) window.scrollTo(0, document.body.scrollHeight);
         const now = Date.now();
         if ((now - lastItemsAt > 8000 && now - started > 10000) || now - started > 15 * 60 * 1000) {
-          clearInterval(timer);
+          if (scrollTimer !== null) { clearInterval(scrollTimer); scrollTimer = null; }
           syncing = false;
-          post({ type: 'sync-state', state: 'done', captured: capturedTotal, mode: 'scroll' });
+          post({ type: 'sync-state', state: 'done', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0, stoppedEarly: false });
         }
       }, 1200);
     };
@@ -142,12 +177,18 @@ export default defineContentScript({
       let delegatedToScroll = false;
       let pages = 0;
       let captured = 0;
+      let added = 0;
+      let stoppedEarly = false;
       let abortedReason: 'rate-limit' | 'network' | 'graphql' | null = null;
       try {
         post({ type: 'sync-state', state: 'start', mode: 'deep' });
         sendScripts(true);
         if (!template) window.scrollBy(0, window.innerHeight);
-        for (let i = 0; i < 24 && !template; i++) await sleep(500);
+        for (let i = 0; i < 24 && !template && !stopRequested; i++) await sleepAbortable(500);
+        if (stopRequested) {
+          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
+          return;
+        }
         if (!template) { delegatedToScroll = true; scrollSync(); return; }
 
         let cursor: string | null = null;
@@ -155,7 +196,7 @@ export default defineContentScript({
         let emptyPages = 0;
         let knownPages = 0;
 
-        while (pages < 500 && syncing) {
+        while (pages < 500 && syncing && !stopRequested) {
           let res: Response;
           try {
             res = await origFetch(buildPageUrl(template.url, cursor), {
@@ -166,10 +207,24 @@ export default defineContentScript({
             abortedReason = 'network';
             break;
           }
+          if (stopRequested) break;
           if (res.status === 429) {
             if (++retries > 3) { abortedReason = 'rate-limit'; break; }
-            post({ type: 'sync-state', state: 'waiting', reasonCode: 'rate-limit' });
-            await sleep(60000);
+            const resetEpoch = Number(res.headers.get('x-rate-limit-reset'));
+            const headerDelta = Number.isFinite(resetEpoch) ? Math.ceil(resetEpoch - Date.now() / 1000) : NaN;
+            const waitSeconds = Number.isFinite(headerDelta) && headerDelta >= 15 && headerDelta <= 120 ? headerDelta : 60;
+            post({
+              type: 'sync-state',
+              state: 'waiting',
+              reasonCode: 'rate-limit',
+              waitSeconds,
+              retryAt: Date.now() + waitSeconds * 1000,
+              captured,
+              added,
+              pages,
+            });
+            await sleepAbortable(waitSeconds * 1000);
+            if (stopRequested || !syncing) break;
             continue;
           }
           if (!res.ok) { delegatedToScroll = true; scrollSync(); return; }
@@ -182,6 +237,7 @@ export default defineContentScript({
             emptyPages = 0;
             captured += items.length;
             const ack = await postBookmarksWithAck(items);
+            added += ack.added;
             if (!full && ack.added === 0) {
               knownPages++;
             } else {
@@ -190,22 +246,33 @@ export default defineContentScript({
           } else {
             emptyPages++;
           }
-          post({ type: 'sync-state', state: 'progress', pages: ++pages, captured });
-          if (!bottom || bottom === cursor || emptyPages >= 3 || (!full && knownPages >= INCREMENTAL_STOP_PAGES)) {
+          post({ type: 'sync-state', state: 'progress', pages: ++pages, captured, added });
+          if (stopRequested) break;
+          if (!full && knownPages >= INCREMENTAL_STOP_PAGES) {
+            stoppedEarly = true;
+            break;
+          }
+          if (!bottom || bottom === cursor || emptyPages >= 3) {
             break;
           }
           cursor = bottom;
           const rawRem = res.headers.get('x-rate-limit-remaining');
           const rem = rawRem !== null && rawRem !== '' ? Number(rawRem) : NaN;
-          await sleep(Number.isFinite(rem) && rem <= 10 ? 1200 + Math.random() * 800 : 350 + Math.random() * 350);
+          await sleepAbortable(Number.isFinite(rem) && rem <= 10 ? 1200 + Math.random() * 800 : 350 + Math.random() * 350);
         }
-        if (abortedReason) {
-          post({ type: 'sync-state', state: 'error', reasonCode: abortedReason, captured, mode: 'deep', pages });
+        if (stopRequested) {
+          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
+        } else if (abortedReason) {
+          post({ type: 'sync-state', state: 'error', reasonCode: abortedReason, captured, added, mode: 'deep', pages });
         } else {
-          post({ type: 'sync-state', state: 'done', captured, mode: 'deep', pages });
+          post({ type: 'sync-state', state: 'done', captured, added, mode: 'deep', pages, stoppedEarly });
         }
       } catch {
-        post({ type: 'sync-state', state: 'error', reasonCode: 'network', captured, mode: 'deep', pages });
+        if (stopRequested) {
+          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
+        } else {
+          post({ type: 'sync-state', state: 'error', reasonCode: 'network', captured, added, mode: 'deep', pages });
+        }
       } finally {
         if (!delegatedToScroll) syncing = false;
       }
@@ -220,8 +287,11 @@ export default defineContentScript({
         });
       } else if (data.type === 'start-sync' && !syncing) {
         syncing = true;
+        stopRequested = false;
         capturedTotal = 0;
         deepSync(Boolean(data.full));
+      } else if (data.type === 'stop-sync') {
+        stopSync();
       }
     };
 

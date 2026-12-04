@@ -1,12 +1,14 @@
 {
   "name": "marksweep",
   "description": "Garbage collection for your X bookmarks.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
     "zip": "wxt zip",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --import ./tests/register-ts.mjs --test tests/*.test.mjs",
     "postinstall": "wxt prepare"
   },
   "dependencies": {

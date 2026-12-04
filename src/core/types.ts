@@ -45,3 +45,14 @@ export interface ActionRecord {
   prevStatus: BookmarkStatus;
   createdAt: number;
 }
+
+export type SyncPhase = 'idle' | 'connecting' | 'start' | 'progress' | 'waiting' | 'stopped' | 'error' | 'done';
+
+export interface SyncStatus {
+  phase: SyncPhase;
+  captured: number;
+  added: number;
+  pages: number;
+  tabId: number | null;
+  updatedAt: number;
+}

@@ -4,10 +4,11 @@ import { db } from '../../src/db/db';
 import type { ActionRecord, BookmarkItem, BookmarkStatus } from '../../src/core/types';
 import { useI18n } from '../../src/i18n/react';
 import { Icon, type IconName } from './components/Icons';
-import { Avatar, hasVisibleText, ImageLightbox, LinkCard, MediaGrid, QuotedTweet, RichText, safeImageUrl } from './components/TweetParts';
+import { Avatar, hasVisibleText, ImageLightbox, LinkCard, MediaGrid, QuotedTweet, RichText, safeHttpUrl, safeImageUrl } from './components/TweetParts';
 
 interface StackEntry {
   actionId?: number;
+  actionPromise?: Promise<number | undefined>;
   tweetId: string;
   action: 'skip' | 'read' | 'trash';
   prevStatus: BookmarkStatus;
@@ -168,10 +169,11 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
     setSessionStats((s) => ({ ...s, [action]: s[action] + 1 }));
 
     const record: ActionRecord = { tweetId: current.tweetId, action, prevStatus: 'unprocessed', createdAt: now };
-    db.actions.add(record).then((id) => {
+    entry.actionPromise = db.actions.add(record).then((id) => {
       entry.actionId = id;
       if (stack.current.length >= MAX_UNDO_HISTORY) trimActionsHistory().catch(() => {});
-    }).catch(() => {});
+      return id;
+    }).catch(() => undefined);
 
     if (action === 'skip') {
       db.bookmarks.update(current.tweetId, { skippedAt: now }).catch(() => {});
@@ -202,6 +204,10 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
         setSessionStats((s) => ({ ...s, [entry.action]: Math.max(0, s[entry.action] - 1) }));
         if (entry.actionId != null) {
           db.actions.delete(entry.actionId).catch(() => {});
+        } else if (entry.actionPromise) {
+          entry.actionPromise.then((id) => {
+            if (id != null) db.actions.delete(id).catch(() => {});
+          });
         }
         const row = await db.bookmarks.get(entry.tweetId);
         if (!row || row.status === 'deleted_remote') continue;
@@ -237,10 +243,19 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
     }
   }, [resetCardTransform]);
 
-  // Only check for newly synced/restored bookmarks when unprocessedCount changes (never on swipe/pos change)
+  // Only query IndexedDB for newly synced/restored bookmarks when unprocessedCount increases or tab becomes active
   const deckLoaded = items !== null;
+  const prevUnprocessedRef = useRef<number | undefined>(undefined);
+  const wasActiveRef = useRef(active);
   useEffect(() => {
+    const prevCount = prevUnprocessedRef.current;
+    const prevActive = wasActiveRef.current;
+    prevUnprocessedRef.current = unprocessedCount;
+    wasActiveRef.current = active;
     if (!active || !deckLoaded || !unprocessedCount) return;
+    const becameActive = !prevActive && active;
+    const countIncreased = prevCount !== undefined && unprocessedCount > prevCount;
+    if (!becameActive && !countIncreased) return;
     let cancelled = false;
     fetchUnprocessedDeck()
       .then((rows) => {
@@ -474,11 +489,13 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
                 <div className="truncate text-[15px] font-bold text-zinc-950">{current.authorName}</div>
                 <div className="truncate text-xs text-zinc-500">@{current.authorHandle} · {formatTime(current.createdAt)}</div>
               </div>
-              <a href={current.tweetUrl} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900">
-                <span>{t.original}</span>
-                <Icon name="externalLink" className="h-3 w-3" />
-              </a>
+              {safeHttpUrl(current.tweetUrl) && (
+                <a href={safeHttpUrl(current.tweetUrl)!} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900">
+                  <span>{t.original}</span>
+                  <Icon name="externalLink" className="h-3 w-3" />
+                </a>
+              )}
             </div>
 
             {hasVisibleText(current.text, current.mediaLinks) && (

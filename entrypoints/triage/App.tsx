@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../src/db/db';
+import { useSyncStatus } from '../../src/core/useSyncStatus';
 import { useI18n } from '../../src/i18n/react';
 import BookmarkList from './BookmarkList';
 import CardDeck from './CardDeck';
@@ -16,15 +17,25 @@ const TABS = [
 ] as const;
 
 export default function App() {
-  const { t, toggleLocale } = useI18n();
+  const { t, fmt, toggleLocale } = useI18n();
   const [tab, setTab] = useState<Tab>('unprocessed');
   const [syncLaunching, setSyncLaunching] = useState(false);
+  const { syncStatus, liveSyncing } = useSyncStatus();
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [deckResetKey, setDeckResetKey] = useState(0);
   const queue = useUnbookmarkQueue();
 
   useEffect(() => { document.title = t.triagePageTitle; }, [t.triagePageTitle]);
+
+  useEffect(() => {
+    if (!confirmClearOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !clearing) setConfirmClearOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmClearOpen, clearing]);
 
   const counts = useLiveQuery(async () => {
     const [unprocessed, read, trash] = await Promise.all([
@@ -36,7 +47,7 @@ export default function App() {
   }, []);
 
   const handleSync = () => {
-    if (syncLaunching) return;
+    if (syncLaunching && !liveSyncing) return;
     setSyncLaunching(true);
     chrome.runtime.sendMessage({ kind: 'start-sync' }).catch(() => {});
     setTimeout(() => setSyncLaunching(false), 1800);
@@ -46,7 +57,7 @@ export default function App() {
     if (clearing || queue.phase === 'running') return;
     setClearing(true);
     try {
-      queue.clearInterrupted();
+      queue.reset();
       await chrome.runtime.sendMessage({ kind: 'clear-all-data' });
       setDeckResetKey((k) => k + 1);
       setConfirmClearOpen(false);
@@ -54,6 +65,10 @@ export default function App() {
       setClearing(false);
     }
   };
+
+  const syncLabel = liveSyncing
+    ? (syncStatus && syncStatus.captured > 0 ? fmt(t.syncingCountBtn, { n: syncStatus.captured }) : t.syncingBtn)
+    : (syncLaunching ? t.openingX : t.syncBookmarks);
 
   return (
     <div className="min-h-screen bg-[#f7f8fa] text-zinc-900">
@@ -97,9 +112,11 @@ export default function App() {
               {t.switchLangLabel}
             </button>
             <button onClick={handleSync}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-zinc-800 active:scale-[0.98]">
-              <Icon name="sync" className={`h-3.5 w-3.5 ${syncLaunching ? 'animate-spin' : ''}`} />
-              <span>{syncLaunching ? t.openingX : t.syncBookmarks}</span>
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all active:scale-[0.98] ${
+                liveSyncing ? 'bg-sky-600 hover:bg-sky-700' : 'bg-zinc-950 hover:bg-zinc-800'
+              }`}>
+              <Icon name="sync" className={`h-3.5 w-3.5 ${syncLaunching || liveSyncing ? 'animate-spin' : ''}`} />
+              <span className="tabular-nums">{syncLabel}</span>
             </button>
           </div>
         </div>
@@ -115,9 +132,10 @@ export default function App() {
       {confirmClearOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4 backdrop-blur-xs"
           onClick={() => !clearing && setConfirmClearOpen(false)}>
-          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl ring-1 ring-zinc-950/10"
+          <div role="dialog" aria-modal="true" aria-labelledby="clear-data-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl ring-1 ring-zinc-950/10"
             onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-base font-bold text-zinc-950">{t.confirmClearTitle}</h2>
+            <h2 id="clear-data-title" className="text-base font-bold text-zinc-950">{t.confirmClearTitle}</h2>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600">{t.confirmClearDesc}</p>
             <div className="mt-5 flex items-center justify-end gap-2">
               <button type="button" onClick={() => setConfirmClearOpen(false)} disabled={clearing}

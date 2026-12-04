@@ -11,8 +11,11 @@ export interface Credentials {
 export type QueueErrorCode = 'rate-limited' | 'auth' | 'stale-qid' | 'http' | 'graphql';
 
 export class QueueError extends Error {
-  constructor(public code: QueueErrorCode, message: string) {
+  override readonly name = 'QueueError';
+  readonly code: QueueErrorCode;
+  constructor(code: QueueErrorCode, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
@@ -21,7 +24,7 @@ export const getCredentials = async (): Promise<Credentials> =>
 
 const IGNORABLE_DELETE_ERROR_CODES = new Set([34, 63, 144, 179]);
 
-const isAlreadyGoneError = (err: { code?: number; message?: string } | undefined): boolean => {
+export const isAlreadyGoneError = (err: { code?: number; message?: string } | undefined): boolean => {
   if (!err) return false;
   if (typeof err.code === 'number' && IGNORABLE_DELETE_ERROR_CODES.has(err.code)) return true;
   const msg = (err.message || '').toLowerCase();
