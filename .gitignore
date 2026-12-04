@@ -1,0 +1,9 @@
+node_modules/
+.output/
+.wxt/
+*.zip
+.DS_Store
+
+# local-only docs
+AGENTS.md
+x_tinder_chrome.html

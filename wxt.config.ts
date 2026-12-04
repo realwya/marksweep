@@ -1,0 +1,13 @@
+import { defineConfig } from 'wxt';
+import tailwindcss from '@tailwindcss/vite';
+
+export default defineConfig({
+  modules: ['@wxt-dev/module-react'],
+  vite: () => ({ plugins: [tailwindcss()] }),
+  manifest: {
+    name: 'MarkSweep',
+    description: 'Garbage collection for your X bookmarks.',
+    permissions: ['storage', 'unlimitedStorage'],
+    host_permissions: ['https://x.com/*', 'https://abs.twimg.com/*'],
+  },
+});
