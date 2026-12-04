@@ -2,56 +2,67 @@
 
 > Garbage collection for your X bookmarks.
 
-[中文文档](README.zh-CN.md) · [![Latest release](https://img.shields.io/github/v/release/realwya/marksweep?label=download)](https://github.com/realwya/marksweep/releases/latest)
+[中文文档](README.zh-CN.md) · [![Latest release](https://img.shields.io/github/v/release/realwya/marksweep?label=download)](https://github.com/realwya/marksweep/releases/latest) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A Chrome MV3 extension that triages your X bookmarks Tinder-style: sync everything locally, swipe cards to read / trash / skip, then empty the trash with rate-limited unbookmarking. **Local-first, zero API cost** — reuses your browser session; no data leaves your device.
+A Chrome extension for triaging X bookmarks Tinder-style: sync everything locally, swipe cards into **Read** or **Trash**, then safely bulk-unbookmark your trash.
+
+**Local-first, zero API cost** — reuses your existing browser session; no data ever leaves your device.
 
 ## Features
 
-- **Deep sync** — replays the Bookmarks GraphQL request along pagination cursors until all bookmarks are fetched. Adaptive pacing; re-sync never overwrites local triage state.
-- **Tinder triage** — swipe in four directions or use keys: **Trash ↑/D · Read ↓/K · Next →/J · Undo ←/Z**. Undo history persists across refreshes.
-- **Native rendering** — quoted tweets, link previews and X Articles render from stored data; no remote embeds.
-- **Three states** — unprocessed / read / trash; read items export to JSON.
-- **Safe trash emptying** — double confirmation, serial requests with adaptive jitter (0.4–0.9s, slower near rate limits), cooldown every 40 items, pause/resume with checkpointed progress. Deleted items stay deleted across re-syncs.
+- **Full local sync** — pulls your entire X bookmark history into local storage. Re-syncing is incremental and never overwrites your triage progress.
+- **Tinder-style triage** — swipe cards or use keyboard shortcuts with persistent undo across page refreshes.
+- **Native rendering** — quoted tweets, link previews, and X Articles render directly from local data with no slow remote embeds.
+- **Safe bulk unbookmark** — double confirmation, rate-limited requests with automatic cooldowns, and pause/resume anytime. Deleted items stay deleted across re-syncs.
+- **JSON export** — export your **Read** bookmarks anytime.
+
+## Controls
+
+| Action | Swipe | Shortcut |
+| :--- | :---: | :---: |
+| **Trash** | <kbd>↑</kbd> | <kbd>D</kbd> |
+| **Read** | <kbd>↓</kbd> | <kbd>K</kbd> |
+| **Skip / Next** | <kbd>→</kbd> | <kbd>J</kbd> |
+| **Undo** | <kbd>←</kbd> | <kbd>Z</kbd> |
 
 ## Install
 
-1. Download and unzip `marksweep-<version>-chrome.zip` from the [latest release](https://github.com/realwya/marksweep/releases/latest)
-2. Open `chrome://extensions` and enable **Developer mode**
-3. **Load unpacked** → select the unzipped folder
-4. Log in to x.com → extension icon → **Sync** → open the workbench
+1. Download and unzip `marksweep-<version>-chrome.zip` from the [latest release](https://github.com/realwya/marksweep/releases/latest).
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder.
+4. Sign in to `x.com`, click the MarkSweep icon → **Sync**, then open the workbench.
 
-Not on the Web Store yet: dismiss Chrome's "developer mode extensions" notice on startup. To update, replace the folder contents with the new zip and reload the extension.
+> **Note:** Not on the Chrome Web Store yet—simply dismiss Chrome's developer-mode notice on startup. To update, replace the folder contents with the new zip and reload the extension.
+
+## Tips
+
+- Keep the X tab in the foreground while syncing so Chrome doesn't throttle background timers.
+- Stay signed in to X while emptying the trash. If you hit a `429` rate limit, wait 10–15 minutes before resuming.
 
 ## Development
+
+Built with [WXT](https://wxt.dev), React 19, Tailwind CSS v4, and Dexie (IndexedDB).
 
 ```bash
 npm install
 npm run dev      # HMR dev mode
-npm run build    # → .output/chrome-mv3 (load as unpacked)
-npm run zip      # release zip
-npx tsc --noEmit # typecheck (build skips it)
+npm run build    # Build unpacked extension to .output/chrome-mv3
+npm run zip      # Package release zip
+npx tsc --noEmit # Typecheck (not run during build)
 ```
 
-Stack: [WXT](https://wxt.dev) + React 19 + Tailwind CSS v4 + Dexie (IndexedDB). Releases are built automatically by GitHub Actions on `v*` tags.
+<details>
+<summary>Architecture notes</summary>
 
-## Architecture
+- **Capture & relay:** A `MAIN`-world interceptor captures the Bookmarks GraphQL request template and replays pagination cursors; an isolated-world bridge relays batches to the background worker.
+- **Storage:** All bookmarks and undo history live in the extension's private IndexedDB; content scripts never access it directly.
+- **Deletion queue:** Runs in the triage page (since MV3 service workers terminate during long sleeps) using a dynamically discovered `DeleteBookmark` queryId, adaptive jitter (0.4–0.9s), and cooldowns every 40 items.
+- **Releases:** Pushing a `v*` tag triggers GitHub Actions to build and publish the release zip automatically.
 
-- A MAIN-world interceptor captures the Bookmarks GraphQL template; an isolated-world bridge relays it to the background.
-- Data lives in the extension's private IndexedDB; content scripts never touch it directly.
-- The unbookmark queue runs in the triage page — MV3 service workers die during long sleeps.
-- The `DeleteBookmark` queryId is discovered dynamically from x.com's JS bundles.
+</details>
 
-## Notes
+## Disclaimer & License
 
-- Keep the X tab foregrounded while syncing; background timers get throttled.
-- X's bookmarks page is now `/i/history`; the redirect is handled.
-- Stay logged in before emptying the trash; after a 429, wait 10–15 minutes.
+Not affiliated with X Corp. MarkSweep automates actions on your own account through your own browser session—use at your own risk.
 
-## Disclaimer
-
-Not affiliated with X Corp. Automates actions on your own account via your own browser session — use at your own risk.
-
-## License
-
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE).
