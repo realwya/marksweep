@@ -8,6 +8,9 @@ A Chrome extension for triaging X bookmarks Tinder-style: sync everything locall
 
 **Local-first, zero API cost** — reuses your existing browser session; no data ever leaves your device.
 
+<img width="5760" height="3240" alt="MarkSweep min" src="https://github.com/user-attachments/assets/563820b2-8d67-4006-b1e3-0c6e6a4df705" />
+
+
 ## Features
 
 - **Full local sync** — pulls your entire X bookmark history into local storage. Re-syncing is incremental and never overwrites your triage progress.
