@@ -11,6 +11,14 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 
 const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
+const sliceByCodePoints = (text: string, indices: unknown): string => {
+  if (!text || !Array.isArray(indices) || indices.length < 2) return '';
+  const start = Number(indices[0]);
+  const end = Number(indices[1]);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return '';
+  return Array.from(text).slice(start, end).join('');
+};
+
 export const unwrapTweet = (r: unknown): UnknownRecord | null => {
   const rec = asRecord(r);
   if (!rec) return null;
@@ -101,7 +109,7 @@ export function extractCard(tw: unknown): CardPreview | null {
   if (!title && !thumbnail) return null;
 
   const url = str('card_url') || str('url');
-  let domain = str('vanity_url');
+  let domain = str('vanity_url') || str('domain');
   if (!domain && url) {
     try { domain = new URL(url).host; } catch { /* ignore */ }
   }
@@ -111,15 +119,25 @@ export function extractCard(tw: unknown): CardPreview | null {
 export function normalizeTweet(r: unknown, depth = 0, sortIndex?: string): TweetContent | null {
   const tw = unwrapTweet(r);
   const lg = asRecord(tw?.legacy);
+  const details = asRecord(tw?.details);
   const id = asString(tw?.rest_id) || asString(lg?.id_str);
-  if (!tw || !id || !lg) return null;
+  if (!tw || !id || (!lg && !details)) return null;
 
-  const rtTw = unwrapTweet(asRecord(lg.retweeted_status_result)?.result);
+  const rtTw = unwrapTweet(
+    asRecord(lg?.retweeted_status_result)?.result ??
+      asRecord(lg?.retweeted_status_results)?.result ??
+      asRecord(tw.retweeted_status_results)?.result ??
+      asRecord(tw.retweeted_status_result)?.result,
+  );
   const rtLg = asRecord(rtTw?.legacy);
-  const srcTw = rtTw && rtLg ? rtTw : tw;
-  const srcLg = rtTw && rtLg ? rtLg : lg;
+  const rtDetails = asRecord(rtTw?.details);
+  const hasRt = Boolean(rtTw && (rtLg || rtDetails));
+  const srcTw = hasRt ? rtTw! : tw;
+  const srcLg = hasRt ? rtLg : lg;
+  const srcDetails = hasRt ? rtDetails : details;
 
-  const u = asRecord(asRecord(asRecord(srcTw.core)?.user_results)?.result);
+  const rawU = asRecord(asRecord(asRecord(srcTw.core)?.user_results)?.result);
+  const u = asRecord(rawU?.user) || rawU;
   const ul = asRecord(u?.legacy);
   const uCore = asRecord(u?.core);
   const handle = asString(ul?.screen_name) || asString(uCore?.screen_name) || 'i';
@@ -127,13 +145,22 @@ export function normalizeTweet(r: unknown, depth = 0, sortIndex?: string): Tweet
   const avatar = asString(ul?.profile_image_url_https) || asString(asRecord(u?.avatar)?.image_url);
 
   const noteRes = asRecord(asRecord(asRecord(srcTw.note_tweet)?.note_tweet_results)?.result);
-  const srcEntities = asRecord(srcLg.entities);
-  const extMedia = asArray(asRecord(srcLg.extended_entities)?.media);
+  const srcEntities = asRecord(srcLg?.entities);
+  const mediaEntities2 = asArray(srcTw.media_entities2);
+  const extMedia = asArray(asRecord(srcLg?.extended_entities)?.media);
   const entMedia = asArray(srcEntities?.media);
-  const media = extMedia.length > 0 ? extMedia : entMedia;
+  const media = mediaEntities2.length > 0
+    ? mediaEntities2
+    : extMedia.length > 0
+      ? extMedia
+      : entMedia;
 
   const seenLinkUrls = new Set<string>();
-  const rawUrls = [...asArray(srcEntities?.urls), ...asArray(asRecord(noteRes?.entity_set)?.urls)];
+  const rawUrls = [
+    ...asArray(srcTw.url_entities),
+    ...asArray(srcEntities?.urls),
+    ...asArray(asRecord(noteRes?.entity_set)?.urls),
+  ];
   const links: LinkEntity[] = [];
   for (const raw of rawUrls) {
     const e = asRecord(raw);
@@ -144,36 +171,53 @@ export function normalizeTweet(r: unknown, depth = 0, sortIndex?: string): Tweet
     links.push({ url, expanded, display: asString(e?.display_url) || expanded });
   }
 
-  const outerU = asRecord(asRecord(asRecord(tw.core)?.user_results)?.result);
+  const rawOuterU = asRecord(asRecord(asRecord(tw.core)?.user_results)?.result);
+  const outerU = asRecord(rawOuterU?.user) || rawOuterU;
   const outerHandle =
     asString(asRecord(outerU?.legacy)?.screen_name) ||
     asString(asRecord(outerU?.core)?.screen_name) ||
     handle;
   const tweetUrl = `https://x.com/${outerHandle}/status/${id}`;
 
+  const rawFullText = asString(srcDetails?.full_text) || asString(srcLg?.full_text);
+  const text = asString(noteRes?.text) || rawFullText;
+
   const art = extractArticleCard(srcTw, links, tweetUrl);
   const mediaLinkSet = new Set<string>();
-  for (const m of entMedia) {
-    const url = asString(asRecord(m)?.url);
-    if (url) mediaLinkSet.add(url);
+  for (const m of [...mediaEntities2, ...entMedia]) {
+    const rec = asRecord(m);
+    const url = asString(rec?.url);
+    if (url) {
+      mediaLinkSet.add(url);
+    } else if (rawFullText) {
+      const sliced = sliceByCodePoints(rawFullText, rec?.indices);
+      if (/^https?:\/\/t\.co\/\S+$/i.test(sliced)) mediaLinkSet.add(sliced);
+    }
   }
   if (art?.articleTco) mediaLinkSet.add(art.articleTco);
+  else if (art && /^https?:\/\/t\.co\/\S+$/i.test(text.trim())) mediaLinkSet.add(text.trim());
 
   const qres =
     depth === 0
-      ? asRecord(tw.quoted_status_result)?.result ?? asRecord(rtTw?.quoted_status_result)?.result
+      ? asRecord(tw.quoted_status_result)?.result ??
+        asRecord(tw.quoted_tweet_results)?.result ??
+        asRecord(rtTw?.quoted_status_result)?.result ??
+        asRecord(rtTw?.quoted_tweet_results)?.result
       : undefined;
   const quoted = qres ? normalizeTweet(qres, depth + 1) : null;
-  const quotedPermalink = asString(asRecord(srcLg.quoted_status_permalink)?.url);
+  const quotedPermalink = asString(asRecord(srcLg?.quoted_status_permalink)?.url);
   if (quoted && quotedPermalink) mediaLinkSet.add(quotedPermalink);
 
-  const parsedAt = Date.parse(asString(lg.created_at));
+  const detailsMs = Number(details?.created_at_ms);
+  const parsedAt = Number.isFinite(detailsMs) && detailsMs > 0
+    ? detailsMs
+    : Date.parse(asString(lg?.created_at));
   const out: TweetContent = {
     tweetId: id,
     authorName: name,
     authorHandle: handle,
     authorAvatar: avatar,
-    text: asString(noteRes?.text) || asString(srcLg.full_text),
+    text,
     mediaUrls: media
       .map((m) => asString(asRecord(m)?.media_url_https))
       .filter(Boolean),
@@ -205,9 +249,11 @@ export function scanPayload(root: unknown): { found: Map<string, ScannedEntry>; 
     }
 
     const rec = node as UnknownRecord;
-    const sortIndex = typeof rec.sortIndex === 'string' && rec.sortIndex
-      ? rec.sortIndex
-      : inheritedSortIndex;
+    const ownSortIndex =
+      (typeof rec.sortIndex === 'string' && rec.sortIndex) ||
+      (typeof rec.sort_index === 'string' && rec.sort_index) ||
+      '';
+    const sortIndex = ownSortIndex || inheritedSortIndex;
 
     const r = asRecord(rec.tweet_results)?.result;
     if (r) {
@@ -221,9 +267,17 @@ export function scanPayload(root: unknown): { found: Map<string, ScannedEntry>; 
       }
     }
 
-    if (!bottom && typeof rec.entryId === 'string' && rec.entryId.startsWith('cursor-bottom')) {
-      const v = asRecord(rec.content)?.value;
-      if (typeof v === 'string' && v) bottom = v;
+    if (!bottom) {
+      const entryId =
+        (typeof rec.entryId === 'string' && rec.entryId) ||
+        (typeof rec.entry_id === 'string' && rec.entry_id) ||
+        '';
+      const content = asRecord(rec.content);
+      const cursorType = asString(content?.cursor_type) || asString(content?.cursorType);
+      if (entryId.startsWith('cursor-bottom') || cursorType.toLowerCase() === 'bottom') {
+        const v = content?.value;
+        if (typeof v === 'string' && v) bottom = v;
+      }
     }
 
     for (const k in rec) {

@@ -3,6 +3,7 @@ import Dexie from 'dexie';
 import { db } from '../../src/db/db';
 import type { ActionRecord, BookmarkItem, BookmarkStatus } from '../../src/core/types';
 import { useI18n } from '../../src/i18n/react';
+import { mergeIncomingDeckItems, orderDeckRows } from '../../src/core/deck-order';
 import { Icon, type IconName } from './components/Icons';
 import { Avatar, hasVisibleText, ImageLightbox, LinkCard, MediaGrid, QuotedTweet, RichText, safeHttpUrl, safeImageUrl } from './components/TweetParts';
 
@@ -30,17 +31,6 @@ const ROUND_STATS = [
   { key: 'trash', label: 'statTrash', color: 'text-rose-600' },
   { key: 'skip', label: 'statSkip', color: 'text-sky-600' },
 ] as const;
-
-const orderDeckRows = (rows: BookmarkItem[]): BookmarkItem[] => {
-  const fresh: BookmarkItem[] = [];
-  const skipped: BookmarkItem[] = [];
-  for (const r of rows) {
-    if (r.skippedAt) skipped.push(r);
-    else fresh.push(r);
-  }
-  skipped.sort((a, b) => (a.skippedAt || 0) - (b.skippedAt || 0));
-  return [...fresh, ...skipped];
-};
 
 const trimActionsHistory = async () => {
   const total = await db.actions.count();
@@ -254,7 +244,9 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
     wasActiveRef.current = active;
     if (!active || !deckLoaded || !unprocessedCount) return;
     const becameActive = !prevActive && active;
-    const countIncreased = prevCount !== undefined && unprocessedCount > prevCount;
+    const countIncreased = prevCount !== undefined
+      ? unprocessedCount > prevCount
+      : (itemsRef.current?.length ?? 0) === 0;
     if (!becameActive && !countIncreased) return;
     let cancelled = false;
     fetchUnprocessedDeck()
@@ -265,8 +257,7 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
         for (const r of added) knownIdsRef.current.add(r.tweetId);
         setItems((prev) => {
           if (!prev) return rows;
-          const insertAt = posRef.current < prev.length ? posRef.current + 1 : prev.length;
-          return [...prev.slice(0, insertAt), ...added, ...prev.slice(insertAt)];
+          return mergeIncomingDeckItems(prev, posRef.current, rows, added);
         });
       })
       .catch(() => {});

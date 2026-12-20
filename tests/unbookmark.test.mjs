@@ -68,6 +68,17 @@ test('unbookmarkOne maps HTTP status codes and GraphQL errors accurately', async
     globalThis.fetch = async () =>
       new Response(JSON.stringify({ errors: [{ code: 999, message: 'Unknown failure' }] }), { status: 200 });
     await assert.rejects(() => unbookmarkOne('123', cred), (e) => e instanceof QueueError && e.code === 'graphql');
+
+    let capturedUrl = '';
+    let capturedBody = null;
+    globalThis.fetch = async (url, init) => {
+      capturedUrl = String(url);
+      capturedBody = JSON.parse(String(init?.body || '{}'));
+      return new Response(JSON.stringify({ data: { tweet_bookmark_delete: 'Done' } }), { status: 200 });
+    };
+    await unbookmarkOne('456', { ct0: 'csrf-token', deleteQueryId: 'RELAY_QID', deleteOp: 'BookmarkDelete' });
+    assert.equal(capturedUrl, 'https://api.x.com/graphql/RELAY_QID/BookmarkDelete');
+    assert.deepEqual(capturedBody, { variables: { tweetId: '456' }, queryId: 'RELAY_QID' });
   } finally {
     globalThis.fetch = origFetch;
   }

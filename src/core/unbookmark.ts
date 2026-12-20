@@ -1,4 +1,5 @@
 import { messages, type Locale } from '../i18n/messages';
+import type { DeleteBookmarkOperation } from './sync-utils';
 
 const WEB_BEARER =
   'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA';
@@ -6,6 +7,7 @@ const WEB_BEARER =
 export interface Credentials {
   ct0?: string;
   deleteQueryId?: string;
+  deleteOp?: DeleteBookmarkOperation;
 }
 
 export type QueueErrorCode = 'rate-limited' | 'auth' | 'stale-qid' | 'http' | 'graphql';
@@ -20,7 +22,7 @@ export class QueueError extends Error {
 }
 
 export const getCredentials = async (): Promise<Credentials> =>
-  (await chrome.storage.session.get(['ct0', 'deleteQueryId'])) as Credentials;
+  (await chrome.storage.session.get(['ct0', 'deleteQueryId', 'deleteOp'])) as Credentials;
 
 const IGNORABLE_DELETE_ERROR_CODES = new Set([34, 63, 144, 179]);
 
@@ -36,7 +38,12 @@ export async function unbookmarkOne(
   cred: Credentials,
   signal?: AbortSignal,
 ): Promise<{ rateLimitRemaining?: number; alreadyGone?: boolean }> {
-  const res = await fetch(`https://x.com/i/api/graphql/${cred.deleteQueryId}/DeleteBookmark`, {
+  const isRelay = cred.deleteOp === 'BookmarkDelete';
+  const endpoint = isRelay
+    ? `https://api.x.com/graphql/${cred.deleteQueryId}/BookmarkDelete`
+    : `https://x.com/i/api/graphql/${cred.deleteQueryId}/DeleteBookmark`;
+  const variables = isRelay ? { tweetId } : { tweet_id: tweetId };
+  const res = await fetch(endpoint, {
     method: 'POST',
     credentials: 'include',
     signal,
@@ -47,7 +54,7 @@ export async function unbookmarkOne(
       'x-twitter-auth-type': 'OAuth2Session',
       'x-twitter-active-user': 'yes',
     },
-    body: JSON.stringify({ variables: { tweet_id: tweetId }, queryId: cred.deleteQueryId }),
+    body: JSON.stringify({ variables, queryId: cred.deleteQueryId }),
   });
   if (res.status === 429) throw new QueueError('rate-limited', '429 Too Many Requests');
   if (res.status === 401 || res.status === 403) throw new QueueError('auth', String(res.status));

@@ -8,6 +8,6 @@ export default defineConfig({
     name: 'MarkSweep',
     description: 'Garbage collection for your X bookmarks.',
     permissions: ['storage', 'unlimitedStorage'],
-    host_permissions: ['https://x.com/*', 'https://abs.twimg.com/*'],
+    host_permissions: ['https://x.com/*', 'https://api.x.com/*', 'https://abs.twimg.com/*'],
   },
 });

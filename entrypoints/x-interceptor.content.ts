@@ -1,5 +1,5 @@
 import { buildPageUrl, parseBookmarksPayload } from '../src/core/x-parser';
-import { isAbsTwimgJsUrl, isBookmarksPath } from '../src/core/sync-utils';
+import { isAbsTwimgJsUrl, isBookmarksGraphqlUrl, isBookmarksPath } from '../src/core/sync-utils';
 
 // MAIN 世界脚本：拦截 x.com Bookmarks GraphQL 响应并复用请求模板沿 cursor 增量/深度翻页同步
 export default defineContentScript({
@@ -84,7 +84,14 @@ export default defineContentScript({
       return out;
     };
 
-    const isBookmarksApi = (u: string) => /\/graphql\/[^/]+\/Bookmarks(?:\?|$)/.test(u);
+    const isBookmarksApi = (u: string) => isBookmarksGraphqlUrl(u, window.location.origin);
+    const resolveAbsoluteUrl = (u: string): string => {
+      try {
+        return new URL(u, window.location.origin).toString();
+      } catch {
+        return u;
+      }
+    };
 
     const origFetch = window.fetch;
     window.fetch = async function (this: any, ...args: any[]) {
@@ -95,26 +102,41 @@ export default defineContentScript({
         const method = String(args[1]?.method || (req instanceof Request ? req.method : 'GET')).toUpperCase();
         if (url && method === 'GET' && isBookmarksApi(url) && res.ok) {
           const rawHeaders = args[1]?.headers ?? (req instanceof Request ? req.headers : undefined);
-          template = { url, headers: normalizeHeaders(rawHeaders) };
+          template = { url: resolveAbsoluteUrl(url), headers: normalizeHeaders(rawHeaders) };
           res.clone().json().then(handleJson).catch(() => {});
         }
       } catch { /* ignore */ }
       return res;
     } as typeof window.fetch;
 
-    const xhrMeta = new WeakMap<XMLHttpRequest, { url: string; method: string }>();
+    const xhrMeta = new WeakMap<XMLHttpRequest, { url: string; method: string; headers: Record<string, string> }>();
     const origOpen = XMLHttpRequest.prototype.open;
+    const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: any, ...rest: any[]) {
-      xhrMeta.set(this, { url: String(url), method: String(method || 'GET').toUpperCase() });
+      xhrMeta.set(this, { url: String(url), method: String(method || 'GET').toUpperCase(), headers: {} });
       return (origOpen as any).call(this, method, url, ...rest);
     } as typeof XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.setRequestHeader = function (this: XMLHttpRequest, name: string, value: string) {
+      const meta = xhrMeta.get(this);
+      if (meta && typeof name === 'string') {
+        meta.headers[name.toLowerCase()] = String(value);
+      }
+      return origSetHeader.call(this, name, value);
+    };
     XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, ...args: any[]) {
       this.addEventListener('load', () => {
         try {
           const meta = xhrMeta.get(this);
           if (meta && meta.method === 'GET' && isBookmarksApi(meta.url) && this.status >= 200 && this.status < 300) {
-            handleJson(JSON.parse(this.responseText));
+            template = { url: resolveAbsoluteUrl(meta.url), headers: normalizeHeaders(meta.headers) };
+            const json =
+              this.responseType === 'json'
+                ? this.response
+                : (this.responseType === '' || this.responseType === 'text')
+                  ? JSON.parse(this.responseText)
+                  : null;
+            if (json) handleJson(json);
           }
         } catch { /* ignore */ }
       });

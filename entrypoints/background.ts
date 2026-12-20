@@ -2,15 +2,17 @@ import { db } from '../src/db/db';
 import type { SyncPhase, SyncStatus, TweetContent } from '../src/core/types';
 import { computeBookmarkOrder } from '../src/core/x-parser';
 import {
-  extractDeleteQueryId,
+  extractDeleteMutationInfo,
   isBookmarksUrl,
   isLiveSyncStatus,
   prioritizeBundles,
+  type DeleteBookmarkMutationInfo,
 } from '../src/core/sync-utils';
 
 const QID_TTL_MS = 12 * 3600 * 1000;
 const TOMBSTONE_GRACE_MS = 24 * 3600 * 1000;
-const BUNDLE_FETCH_CONCURRENCY = 4;
+const BUNDLE_FETCH_CONCURRENCY = 6;
+const MAX_BUNDLE_CANDIDATES = 120;
 
 const isFromExtensionPage = (sender: chrome.runtime.MessageSender): boolean =>
   sender.id === chrome.runtime.id && Boolean(sender.url?.startsWith(chrome.runtime.getURL('')));
@@ -39,23 +41,23 @@ async function discoverDeleteQueryId(urls: unknown[], force = false): Promise<vo
     if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;
   }
 
-  const candidates = prioritizeBundles(urls).slice(0, 40);
+  const candidates = prioritizeBundles(urls).slice(0, MAX_BUNDLE_CANDIDATES);
   if (candidates.length === 0) return;
 
   const ac = new AbortController();
-  let foundQid: string | null = null;
+  let found: DeleteBookmarkMutationInfo | null = null;
 
-  for (let i = 0; i < candidates.length && !foundQid; i += BUNDLE_FETCH_CONCURRENCY) {
+  for (let i = 0; i < candidates.length && !found; i += BUNDLE_FETCH_CONCURRENCY) {
     const batch = candidates.slice(i, i + BUNDLE_FETCH_CONCURRENCY);
     await Promise.all(
       batch.map(async (url) => {
-        if (foundQid || ac.signal.aborted) return;
+        if (found || ac.signal.aborted) return;
         try {
           const res = await fetch(url, { signal: ac.signal });
           if (!res.ok) return;
-          const qid = extractDeleteQueryId(await res.text());
-          if (qid && !foundQid) {
-            foundQid = qid;
+          const info = extractDeleteMutationInfo(await res.text());
+          if (info && !found) {
+            found = info;
             ac.abort();
           }
         } catch { /* ignore aborted or failed bundle fetches */ }
@@ -63,14 +65,19 @@ async function discoverDeleteQueryId(urls: unknown[], force = false): Promise<vo
     );
   }
 
-  if (foundQid) {
-    await chrome.storage.session.set({ deleteQueryId: foundQid, qidAt: Date.now() });
+  if (found) {
+    const { queryId, operation } = found as DeleteBookmarkMutationInfo;
+    await chrome.storage.session.set({
+      deleteQueryId: queryId,
+      deleteOp: operation,
+      qidAt: Date.now(),
+    });
   }
 }
 
 async function ensureQueryId(force = false): Promise<void> {
   if (force) {
-    await chrome.storage.session.remove(['deleteQueryId', 'qidAt']);
+    await chrome.storage.session.remove(['deleteQueryId', 'deleteOp', 'qidAt']);
   } else {
     const s = await chrome.storage.session.get(['deleteQueryId', 'qidAt']);
     if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;

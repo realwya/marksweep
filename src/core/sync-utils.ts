@@ -30,6 +30,33 @@ export const isBookmarksUrl = (raw: unknown): boolean => {
   }
 };
 
+const BOOKMARKS_GRAPHQL_OPERATIONS: ReadonlySet<string> = new Set([
+  'Bookmarks',
+  'BookmarkTimeline',
+  'BookmarkSearchTimeline',
+  'bookmarkTimelinesAllQuery',
+]);
+
+const LEGACY_API_HOSTS: ReadonlySet<string> = new Set(['x.com', 'twitter.com']);
+const DIRECT_API_HOSTS: ReadonlySet<string> = new Set(['api.x.com', 'api.twitter.com']);
+
+export const isBookmarksGraphqlUrl = (raw: unknown, base = 'https://x.com'): boolean => {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw, base);
+    if (u.protocol !== 'https:') return false;
+    let match: RegExpMatchArray | null = null;
+    if (LEGACY_API_HOSTS.has(u.hostname)) {
+      match = u.pathname.match(/^\/i\/api\/graphql\/[^/]+\/([^/]+)\/?$/);
+    } else if (DIRECT_API_HOSTS.has(u.hostname)) {
+      match = u.pathname.match(/^\/graphql\/[^/]+\/([^/]+)\/?$/);
+    }
+    return Boolean(match && BOOKMARKS_GRAPHQL_OPERATIONS.has(match[1]));
+  } catch {
+    return false;
+  }
+};
+
 export const isAbsTwimgJsUrl = (raw: unknown): raw is string => {
   if (typeof raw !== 'string') return false;
   try {
@@ -42,13 +69,42 @@ export const isAbsTwimgJsUrl = (raw: unknown): raw is string => {
 
 export const prioritizeBundles = (urls: unknown[]): string[] => {
   const score = (u: string) =>
-    /\/main\.[^/]+\.js/i.test(u) ? 0 : /bookmark/i.test(u) ? 1 : /client-web/i.test(u) ? 2 : 3;
+    /\/main\.[^/]+\.js/i.test(u)
+      ? 0
+      : /bookmark/i.test(u)
+        ? 1
+        : /\/x-web\/.*\/assets\//i.test(u)
+          ? 2
+          : /client-web|\/x-web\//i.test(u)
+            ? 3
+            : 4;
   return [...new Set(urls.filter(isAbsTwimgJsUrl))].sort((a, b) => score(a) - score(b));
 };
 
-export const extractDeleteQueryId = (bundleSource: string): string | null => {
-  const m =
-    bundleSource.match(/queryId\s*:\s*"([^"]+)"[^}]{0,200}operationName\s*:\s*"DeleteBookmark"/) ||
-    bundleSource.match(/operationName\s*:\s*"DeleteBookmark"[^}]*?queryId\s*:\s*"([^"]+)"/);
-  return m?.[1] || null;
+export type DeleteBookmarkOperation = 'DeleteBookmark' | 'BookmarkDelete';
+
+export interface DeleteBookmarkMutationInfo {
+  queryId: string;
+  operation: DeleteBookmarkOperation;
+}
+
+export const extractDeleteMutationInfo = (bundleSource: string): DeleteBookmarkMutationInfo | null => {
+  const legacy =
+    bundleSource.match(/queryId\s*:\s*["'`]([^"'`]+)["'`][^}]{0,200}operationName\s*:\s*["'`]DeleteBookmark["'`]/) ||
+    bundleSource.match(/operationName\s*:\s*["'`]DeleteBookmark["'`][^}]{0,200}queryId\s*:\s*["'`]([^"'`]+)["'`]/);
+  if (legacy?.[1]) {
+    return { queryId: legacy[1], operation: 'DeleteBookmark' };
+  }
+
+  const relay =
+    bundleSource.match(/params\s*:\s*\{(?:\{[^{}]*\}|[^{}]){0,120}?id\s*:\s*["'`]([^"'`]+)["'`](?:\{[^{}]*\}|[^{}]){0,120}?name\s*:\s*["'`]BookmarkDelete["'`]/) ||
+    bundleSource.match(/params\s*:\s*\{(?:\{[^{}]*\}|[^{}]){0,120}?name\s*:\s*["'`]BookmarkDelete["'`](?:\{[^{}]*\}|[^{}]){0,120}?id\s*:\s*["'`]([^"'`]+)["'`]/);
+  if (relay?.[1]) {
+    return { queryId: relay[1], operation: 'BookmarkDelete' };
+  }
+
+  return null;
 };
+
+export const extractDeleteQueryId = (bundleSource: string): string | null =>
+  extractDeleteMutationInfo(bundleSource)?.queryId ?? null;

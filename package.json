@@ -1,7 +1,7 @@
 {
   "name": "marksweep",
   "description": "Garbage collection for your X bookmarks.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "scripts": {
     "dev": "wxt",
