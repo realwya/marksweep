@@ -35,11 +35,13 @@ async function pruneExpiredTombstones(now: number): Promise<void> {
     .delete();
 }
 
+async function hasFreshDeleteQueryId(): Promise<boolean> {
+  const s = await chrome.storage.session.get(['deleteQueryId', 'qidAt']);
+  return Boolean(s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS);
+}
+
 async function discoverDeleteQueryId(urls: unknown[], force = false): Promise<void> {
-  if (!force) {
-    const s = await chrome.storage.session.get(['deleteQueryId', 'qidAt']);
-    if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;
-  }
+  if (!force && (await hasFreshDeleteQueryId())) return;
 
   const candidates = prioritizeBundles(urls).slice(0, MAX_BUNDLE_CANDIDATES);
   if (candidates.length === 0) return;
@@ -78,16 +80,20 @@ async function discoverDeleteQueryId(urls: unknown[], force = false): Promise<vo
 async function ensureQueryId(force = false): Promise<void> {
   if (force) {
     await chrome.storage.session.remove(['deleteQueryId', 'deleteOp', 'qidAt']);
-  } else {
-    const s = await chrome.storage.session.get(['deleteQueryId', 'qidAt']);
-    if (s.deleteQueryId && Date.now() - ((s.qidAt as number) || 0) < QID_TTL_MS) return;
+  } else if (await hasFreshDeleteQueryId()) {
+    return;
   }
   try {
     const res = await fetch('https://x.com/', { credentials: 'include' });
     if (!res.ok) return;
     const html = await res.text();
-    await discoverDeleteQueryId(html.match(/https:\/\/abs\.twimg\.com\/[^"'\\ )]+\.js/g) || [], force);
+    await discoverDeleteQueryId(html.match(/https:\/\/abs\.twimg\.com\/[^"'\\ )]+\.js/g) || [], true);
   } catch { /* ignore */ }
+}
+
+async function focusTab(tabId: number, windowId?: number, url?: string): Promise<void> {
+  await chrome.tabs.update(tabId, url ? { url, active: true } : { active: true });
+  if (windowId != null) await chrome.windows.update(windowId, { focused: true });
 }
 
 export default defineBackground(() => {
@@ -145,25 +151,12 @@ export default defineBackground(() => {
               await db.bookmarks.bulkPut(ids.map((id, i) => {
                 const it = deduped.get(id)!;
                 const ex = existing[i];
-                if (!ex) {
-                  added++;
-                  const createdAt = it.createdAt || now;
-                  return {
-                    ...it,
-                    createdAt,
-                    bookmarkOrder: computeBookmarkOrder(it.sortIndex, createdAt),
-                    status: 'unprocessed' as const,
-                    syncedAt: now,
-                    updatedAt: now,
-                  };
-                }
-                const sortIndex = it.sortIndex || ex.sortIndex;
-                const createdAt = it.createdAt || ex.createdAt;
+                const sortIndex = it.sortIndex || ex?.sortIndex;
+                const createdAt = it.createdAt || ex?.createdAt || now;
                 const bookmarkOrder = computeBookmarkOrder(sortIndex, createdAt);
-                if (ex.status === 'deleted_remote' && now - ex.updatedAt > TOMBSTONE_GRACE_MS) {
+                if (!ex || (ex.status === 'deleted_remote' && now - ex.updatedAt > TOMBSTONE_GRACE_MS)) {
                   added++;
                   return {
-                    ...ex,
                     ...it,
                     sortIndex,
                     createdAt,
@@ -240,8 +233,7 @@ export default defineBackground(() => {
             try {
               const activeTab = await chrome.tabs.get(syncStatus.tabId);
               if (activeTab?.id != null) {
-                await chrome.tabs.update(activeTab.id, { active: true });
-                if (activeTab.windowId != null) await chrome.windows.update(activeTab.windowId, { focused: true });
+                await focusTab(activeTab.id, activeTab.windowId);
                 return { ok: true, focusedExisting: true };
               }
             } catch { /* tab no longer exists */ }
@@ -252,8 +244,7 @@ export default defineBackground(() => {
           let tabId = bm?.id;
           if (tabId != null) {
             await chrome.storage.session.set({ syncRequestedAt: Date.now(), syncTabId: tabId });
-            await chrome.tabs.update(tabId, { url, active: true });
-            if (bm!.windowId != null) await chrome.windows.update(bm!.windowId, { focused: true });
+            await focusTab(tabId, bm!.windowId, url);
           } else {
             const created = await chrome.tabs.create({ url });
             tabId = created.id;
@@ -277,8 +268,7 @@ export default defineBackground(() => {
           const triageUrl = chrome.runtime.getURL('/triage.html');
           const existing = (await chrome.tabs.query({ url: triageUrl }))[0];
           if (existing?.id != null) {
-            await chrome.tabs.update(existing.id, { active: true });
-            if (existing.windowId != null) await chrome.windows.update(existing.windowId, { focused: true });
+            await focusTab(existing.id, existing.windowId);
           } else {
             await chrome.tabs.create({ url: triageUrl });
           }

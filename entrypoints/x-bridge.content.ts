@@ -210,7 +210,6 @@ export default defineContentScript({
     let secondaryBtn: HTMLButtonElement | null = null;
 
     let syncActive = false;
-    let captured = 0;
     let interceptorReady = false;
     let pendingSync = false;
     let pendingFull = false;
@@ -222,7 +221,6 @@ export default defineContentScript({
     let lastAddedCount = 0;
     let lastStoppedEarly = false;
     let lastReasonCode = '';
-    let lastReason = '';
     let waitRetryAt = 0;
     let waitTotalSec = 60;
     let waitTimer: number | null = null;
@@ -251,6 +249,18 @@ export default defineContentScript({
         el.style.setProperty('--dot-ring', `rgba(${rgb}, 0.25)`);
         el.classList.toggle('pulsing', pulsing);
       }
+    };
+
+    const setProgress = (bg: string, width: string | null) => {
+      if (!progressBar) return;
+      progressBar.className = width === null ? 'progress-bar indeterminate' : 'progress-bar';
+      progressBar.style.background = bg;
+      progressBar.style.width = width ?? '';
+    };
+
+    const setActionBtn = (btn: HTMLButtonElement, label: string, action: string) => {
+      btn.textContent = label;
+      btn.dataset.action = action;
     };
 
     const syncVisibility = () => {
@@ -283,104 +293,58 @@ export default defineContentScript({
 
       const remainingWaitSec = waitRetryAt ? Math.max(1, Math.ceil((waitRetryAt - Date.now()) / 1000)) : waitTotalSec;
 
-      if (overlayPhase === 'connecting') {
+      if (overlayPhase === 'connecting' || overlayPhase === 'start' || overlayPhase === 'progress') {
         setDotStyle('#38bdf8', '56,189,248', true);
-        if (statusEl) statusEl.textContent = t().overlayConnecting;
-        if (countEl) countEl.textContent = t().overlayConnectingHint;
-        if (progressBar) {
-          progressBar.className = 'progress-bar indeterminate';
-          progressBar.style.background = '#38bdf8';
-          progressBar.style.width = '';
-        }
-        if (pillText) pillText.textContent = formatMsg(t().overlayMiniSyncing, { n: 0 });
-      } else if (overlayPhase === 'start') {
-        setDotStyle('#38bdf8', '56,189,248', true);
-        if (statusEl) statusEl.textContent = t().overlaySyncing;
+        setProgress('#38bdf8', null);
+        if (statusEl) statusEl.textContent = overlayPhase === 'connecting' ? t().overlayConnecting : t().overlaySyncing;
         if (countEl) {
-          countEl.textContent = lastShownCount > 0
-            ? formatMsg(t().overlayFetched, { n: lastShownCount })
+          countEl.textContent = overlayPhase === 'progress'
+            ? (lastAddedCount === lastShownCount && lastAddedCount > 0
+                ? formatMsg(t().overlayProgressFirst, { n: lastShownCount, p: lastPages })
+                : formatMsg(t().overlayProgress, { added: lastAddedCount, n: lastShownCount, p: lastPages }))
             : t().overlayConnectingHint;
-        }
-        if (progressBar) {
-          progressBar.className = 'progress-bar indeterminate';
-          progressBar.style.background = '#38bdf8';
-          progressBar.style.width = '';
-        }
-        if (pillText) pillText.textContent = formatMsg(t().overlayMiniSyncing, { n: lastShownCount });
-      } else if (overlayPhase === 'progress') {
-        setDotStyle('#38bdf8', '56,189,248', true);
-        if (statusEl) statusEl.textContent = t().overlaySyncing;
-        if (countEl) {
-          countEl.textContent = lastAddedCount === lastShownCount && lastAddedCount > 0
-            ? formatMsg(t().overlayProgressFirst, { n: lastShownCount, p: lastPages })
-            : formatMsg(t().overlayProgress, { added: lastAddedCount, n: lastShownCount, p: lastPages });
-        }
-        if (progressBar) {
-          progressBar.className = 'progress-bar indeterminate';
-          progressBar.style.background = '#38bdf8';
-          progressBar.style.width = '';
         }
         if (pillText) pillText.textContent = formatMsg(t().overlayMiniSyncing, { n: lastShownCount });
       } else if (overlayPhase === 'waiting') {
         setDotStyle('#f59e0b', '245,158,11', true);
-        if (statusEl) {
-          statusEl.textContent = lastReasonCode === 'rate-limit'
-            ? formatMsg(t().overlayRateLimit, { s: remainingWaitSec })
-            : (lastReason || t().overlayWaiting);
-        }
+        const pct = Math.max(4, Math.min(100, Math.round((remainingWaitSec / Math.max(1, waitTotalSec)) * 100)));
+        setProgress('#f59e0b', `${pct}%`);
+        if (statusEl) statusEl.textContent = formatMsg(t().overlayRateLimit, { s: remainingWaitSec });
         if (countEl) {
           countEl.textContent = formatMsg(t().overlayProgress, { added: lastAddedCount, n: lastShownCount, p: lastPages });
-        }
-        if (progressBar) {
-          progressBar.className = 'progress-bar';
-          progressBar.style.background = '#f59e0b';
-          const pct = Math.max(4, Math.min(100, Math.round((remainingWaitSec / Math.max(1, waitTotalSec)) * 100)));
-          progressBar.style.width = `${pct}%`;
         }
         if (pillText) pillText.textContent = formatMsg(t().overlayMiniWaiting, { s: remainingWaitSec });
       } else if (overlayPhase === 'stopped') {
         setDotStyle('#f59e0b', '245,158,11', false);
+        setProgress('#f59e0b', '100%');
         if (statusEl) statusEl.textContent = t().overlayStopped;
         if (countEl) {
           countEl.textContent = lastShownCount > 0
             ? formatMsg(t().overlayPartialSaved, { added: lastAddedCount, n: lastShownCount })
             : formatMsg(t().overlayFetched, { n: 0 });
         }
-        if (progressBar) {
-          progressBar.className = 'progress-bar';
-          progressBar.style.background = '#f59e0b';
-          progressBar.style.width = '100%';
-        }
       } else if (overlayPhase === 'error') {
         setDotStyle('#f43f5e', '244,63,94', false);
+        setProgress('#f43f5e', '100%');
         if (statusEl) {
           statusEl.textContent = lastReasonCode === 'rate-limit' ? t().overlayRateLimitStopped : t().overlayError;
         }
         if (countEl) {
-          countEl.textContent = formatMsg(t().overlayPartialSaved, { added: lastAddedCount, n: lastShownCount });
-        }
-        if (progressBar) {
-          progressBar.className = 'progress-bar';
-          progressBar.style.background = '#f43f5e';
-          progressBar.style.width = '100%';
+          countEl.textContent = lastReasonCode === 'no-template' || lastShownCount === 0
+            ? t().overlayCaptureFailedHint
+            : formatMsg(t().overlayPartialSaved, { added: lastAddedCount, n: lastShownCount });
         }
       } else if (overlayPhase === 'done') {
         const empty = lastShownCount === 0;
         setDotStyle(empty ? '#a1a1aa' : '#10b981', empty ? '161,161,170' : '16,185,129', false);
+        setProgress(empty ? '#71717a' : '#10b981', '100%');
         if (statusEl) statusEl.textContent = empty ? t().overlayDoneEmpty : t().overlayDone;
         if (countEl) {
-          if (empty) {
-            countEl.textContent = t().overlayEmptyHint;
-          } else if (lastAddedCount === 0) {
-            countEl.textContent = formatMsg(t().overlayUpToDate, { n: lastShownCount });
-          } else {
-            countEl.textContent = formatMsg(t().overlaySyncedSummary, { added: lastAddedCount, n: lastShownCount });
-          }
-        }
-        if (progressBar) {
-          progressBar.className = 'progress-bar';
-          progressBar.style.background = empty ? '#71717a' : '#10b981';
-          progressBar.style.width = '100%';
+          countEl.textContent = empty
+            ? t().overlayEmptyHint
+            : lastAddedCount === 0
+              ? formatMsg(t().overlayUpToDate, { n: lastShownCount })
+              : formatMsg(t().overlaySyncedSummary, { added: lastAddedCount, n: lastShownCount });
         }
       }
 
@@ -389,32 +353,18 @@ export default defineContentScript({
           actionsEl.style.display = 'none';
         } else {
           actionsEl.style.display = 'flex';
-          const canTriage = lastShownCount > 0;
-          if (overlayPhase === 'done' && !canTriage) {
-            primaryBtn.textContent = t().overlayRetry;
-            primaryBtn.dataset.action = 'retry';
+          if (lastShownCount === 0) {
+            setActionBtn(primaryBtn, t().overlayRetry, 'retry');
             secondaryBtn.style.display = 'none';
-          } else if (overlayPhase === 'done') {
-            primaryBtn.textContent = t().startTriaging;
-            primaryBtn.dataset.action = 'triage';
-            if (lastStoppedEarly) {
-              secondaryBtn.textContent = t().overlayFullSync;
-              secondaryBtn.dataset.action = 'full-sync';
-              secondaryBtn.style.display = 'inline-block';
-            } else {
-              secondaryBtn.style.display = 'none';
-            }
           } else {
-            // error or stopped
-            if (canTriage) {
-              primaryBtn.textContent = t().startTriaging;
-              primaryBtn.dataset.action = 'triage';
-              secondaryBtn.textContent = t().overlayRetry;
-              secondaryBtn.dataset.action = 'retry';
+            setActionBtn(primaryBtn, t().startTriaging, 'triage');
+            if (overlayPhase === 'done' && lastStoppedEarly) {
+              setActionBtn(secondaryBtn, t().overlayFullSync, 'full-sync');
+              secondaryBtn.style.display = 'inline-block';
+            } else if (overlayPhase !== 'done') {
+              setActionBtn(secondaryBtn, t().overlayRetry, 'retry');
               secondaryBtn.style.display = 'inline-block';
             } else {
-              primaryBtn.textContent = t().overlayRetry;
-              primaryBtn.dataset.action = 'retry';
               secondaryBtn.style.display = 'none';
             }
           }
@@ -573,13 +523,6 @@ export default defineContentScript({
               postToPage({ type: 'bookmarks-ack', batchId, added: (rest.items || []).length, total: (rest.items || []).length });
             }
           });
-        if (syncActive) {
-          captured += (rest.items || []).length;
-          if (overlayPhase === 'start') {
-            lastShownCount = captured;
-            renderOverlay();
-          }
-        }
       } else if (type === 'scripts') {
         chrome.runtime.sendMessage({ kind: 'scripts', urls: rest.urls }).catch(() => {});
       } else if (type === 'sync-state') {
@@ -591,14 +534,12 @@ export default defineContentScript({
 
         if (state === 'start') {
           syncActive = true;
-          captured = 0;
           overlayPhase = 'start';
           lastShownCount = 0;
           lastAddedCount = 0;
           lastPages = 0;
           lastStoppedEarly = false;
           lastReasonCode = '';
-          lastReason = '';
           reportSyncStatus('start', 0, 0, 0);
           renderOverlay();
         } else if (state === 'progress') {
@@ -611,10 +552,9 @@ export default defineContentScript({
         } else if (state === 'waiting') {
           overlayPhase = 'waiting';
           lastReasonCode = String(rest.reasonCode || '');
-          lastReason = String(rest.reason || '');
-          if (rest.captured != null) lastShownCount = Number(rest.captured) || lastShownCount;
-          if (rest.added != null) lastAddedCount = Number(rest.added) || lastAddedCount;
-          if (rest.pages != null) lastPages = Number(rest.pages) || lastPages;
+          if (rest.captured != null) lastShownCount = Number(rest.captured) || 0;
+          if (rest.added != null) lastAddedCount = Number(rest.added) || 0;
+          if (rest.pages != null) lastPages = Number(rest.pages) || 0;
           waitTotalSec = Number(rest.waitSeconds) || 60;
           waitRetryAt = Number(rest.retryAt) || (Date.now() + waitTotalSec * 1000);
           clearWaitTimer();
@@ -624,34 +564,16 @@ export default defineContentScript({
           }, 1000);
           reportSyncStatus('waiting', lastShownCount, lastAddedCount, lastPages);
           renderOverlay();
-        } else if (state === 'stopped') {
+        } else if (state === 'stopped' || state === 'error' || state === 'done') {
           syncActive = false;
           minimized = false;
-          overlayPhase = 'stopped';
-          lastShownCount = Number(rest.captured) || captured;
-          lastAddedCount = Number(rest.added) || lastAddedCount;
-          lastPages = Number(rest.pages) || lastPages;
-          reportSyncStatus('stopped', lastShownCount, lastAddedCount, lastPages);
-          renderOverlay();
-        } else if (state === 'error') {
-          syncActive = false;
-          minimized = false;
-          overlayPhase = 'error';
-          lastReasonCode = String(rest.reasonCode || '');
-          lastShownCount = Number(rest.captured) || captured;
-          lastAddedCount = Number(rest.added) || lastAddedCount;
-          lastPages = Number(rest.pages) || lastPages;
-          reportSyncStatus('error', lastShownCount, lastAddedCount, lastPages);
-          renderOverlay();
-        } else if (state === 'done') {
-          syncActive = false;
-          minimized = false;
-          overlayPhase = 'done';
-          lastShownCount = Number(rest.captured) || captured;
-          lastAddedCount = Number(rest.added) || lastAddedCount;
-          lastPages = Number(rest.pages) || lastPages;
-          lastStoppedEarly = Boolean(rest.stoppedEarly);
-          reportSyncStatus('done', lastShownCount, lastAddedCount, lastPages);
+          overlayPhase = state;
+          if (state === 'error') lastReasonCode = String(rest.reasonCode || '');
+          if (state === 'done') lastStoppedEarly = Boolean(rest.stoppedEarly);
+          lastShownCount = Number(rest.captured ?? lastShownCount) || 0;
+          lastAddedCount = Number(rest.added ?? lastAddedCount) || 0;
+          lastPages = Number(rest.pages ?? lastPages) || 0;
+          reportSyncStatus(state, lastShownCount, lastAddedCount, lastPages);
           renderOverlay();
         }
       }

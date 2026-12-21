@@ -16,12 +16,14 @@ import {
   unwrapTweet,
 } from '../src/core/x-parser.ts';
 import {
+  extractCursorFromUrl,
   extractDeleteMutationInfo,
-  extractDeleteQueryId,
+  hasFatalGraphqlErrors,
   isAbsTwimgJsUrl,
   isActiveSyncPhase,
   isBookmarksGraphqlUrl,
   isBookmarksPath,
+  isBookmarksTemplateUrl,
   isBookmarksUrl,
   isLiveSyncStatus,
   prioritizeBundles,
@@ -285,6 +287,34 @@ test('sync-utils validates sync phases, TTL, bookmark routes, bundle URLs, and q
   assert.equal(isBookmarksGraphqlUrl(`${origin('https', 'example.com')}/i/api/graphql/abc/Bookmarks`), false);
   assert.equal(isBookmarksGraphqlUrl(null), false);
 
+  assert.equal(isBookmarksTemplateUrl(`${origin('https', X_HOST)}/i/api/graphql/abc/Bookmarks?variables=%7B%7D`), true);
+  assert.equal(isBookmarksTemplateUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline?variables=%7B%7D`), true);
+  assert.equal(isBookmarksTemplateUrl(`${origin('https', API_X_HOST)}/graphql/abc/bookmarkTimelinesAllQuery?variables=%7B%7D`), true);
+  assert.equal(isBookmarksTemplateUrl(`${origin('https', X_HOST)}/i/api/graphql/abc/BookmarkSearchTimeline?variables=%7B%7D`), false);
+  assert.equal(isBookmarksTemplateUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkDelete`), false);
+
+  assert.equal(
+    extractCursorFromUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline?variables=${encodeURIComponent(JSON.stringify({ count: 20, cursor: 'CUR_ABC' }))}`),
+    'CUR_ABC',
+  );
+  assert.equal(
+    extractCursorFromUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline?variables=${encodeURIComponent(JSON.stringify({ count: 20, cursor: null }))}`),
+    null,
+  );
+  assert.equal(
+    extractCursorFromUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline?variables=${encodeURIComponent(JSON.stringify({ count: 20 }))}`),
+    null,
+  );
+  assert.equal(extractCursorFromUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline?variables=bad-json`), null);
+  assert.equal(extractCursorFromUrl(`${origin('https', API_X_HOST)}/graphql/abc/BookmarkTimeline`), null);
+
+  assert.equal(hasFatalGraphqlErrors(null, 0, null), true);
+  assert.equal(hasFatalGraphqlErrors('invalid', 0, null), true);
+  assert.equal(hasFatalGraphqlErrors({ errors: [{ message: 'boom' }] }, 0, null), true);
+  assert.equal(hasFatalGraphqlErrors({ errors: [{ message: 'partial' }], data: {} }, 5, null), false);
+  assert.equal(hasFatalGraphqlErrors({ errors: [{ message: 'partial' }], data: {} }, 0, 'NEXT_CUR'), false);
+  assert.equal(hasFatalGraphqlErrors({ data: {} }, 0, null), false);
+
   const absOrigin = origin('https', ABS_HOST);
   assert.equal(isAbsTwimgJsUrl(`${absOrigin}/responsive-web/client-web/main.123.js`), true);
   assert.equal(isAbsTwimgJsUrl(`${origin('http', ABS_HOST)}/main.js`), false);
@@ -307,19 +337,19 @@ test('sync-utils validates sync phases, TTL, bookmark routes, bundle URLs, and q
     `${absOrigin}/other.js`,
   ]);
 
-  assert.equal(
-    extractDeleteQueryId('e.exports={queryId:"ABC_123",operationName:"DeleteBookmark"}'),
-    'ABC_123',
+  assert.deepEqual(
+    extractDeleteMutationInfo('e.exports={queryId:"ABC_123",operationName:"DeleteBookmark"}'),
+    { queryId: 'ABC_123', operation: 'DeleteBookmark' },
   );
-  assert.equal(
-    extractDeleteQueryId('e.exports={operationName:"DeleteBookmark",queryId:"XYZ_789"}'),
-    'XYZ_789',
+  assert.deepEqual(
+    extractDeleteMutationInfo('e.exports={operationName:"DeleteBookmark",queryId:"XYZ_789"}'),
+    { queryId: 'XYZ_789', operation: 'DeleteBookmark' },
   );
   assert.deepEqual(
     extractDeleteMutationInfo('params:{id:`jTTS9lZmxUq-eYwmY8pHiA`,metadata:{},name:`BookmarkDelete`,operationKind:`mutation`,text:null}'),
     { queryId: 'jTTS9lZmxUq-eYwmY8pHiA', operation: 'BookmarkDelete' },
   );
-  assert.equal(extractDeleteQueryId('e.exports={queryId:"OTHER",operationName:"CreateBookmark"}'), null);
+  assert.equal(extractDeleteMutationInfo('e.exports={queryId:"OTHER",operationName:"CreateBookmark"}'), null);
 });
 
 test('parseBookmarksPayload supports x-web Relay BookmarkTimeline payload format', () => {

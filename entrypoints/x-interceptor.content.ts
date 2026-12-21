@@ -1,5 +1,13 @@
 import { buildPageUrl, parseBookmarksPayload } from '../src/core/x-parser';
-import { isAbsTwimgJsUrl, isBookmarksGraphqlUrl, isBookmarksPath } from '../src/core/sync-utils';
+import {
+  extractCursorFromUrl,
+  hasFatalGraphqlErrors,
+  isAbsTwimgJsUrl,
+  isBookmarksGraphqlUrl,
+  isBookmarksPath,
+  isBookmarksTemplateUrl,
+} from '../src/core/sync-utils';
+import type { TweetContent } from '../src/core/types';
 
 // MAIN 世界脚本：拦截 x.com Bookmarks GraphQL 响应并复用请求模板沿 cursor 增量/深度翻页同步
 export default defineContentScript({
@@ -51,27 +59,32 @@ export default defineContentScript({
       });
     };
 
-    let lastItemsAt = 0;
-    let capturedTotal = 0;
-    let scrollTimer: number | null = null;
-    let scrollAddedTotal = 0;
+    let ssrFirstPage: { items: TweetContent[]; bottom: string | null; consumed: boolean } | null = null;
+    const interceptedPages = new Map<string, { items: TweetContent[]; bottom: string | null }>();
 
-    const handleJson = (json: any) => {
+    // X x-web (TanStack Router SSR streaming) embeds page 1 inline and hydrates via JSON.parse without firing fetch/XHR
+    const origJsonParse = JSON.parse;
+    JSON.parse = function (this: JSON, text: string, reviver?: (this: any, key: string, value: any) => any) {
+      const parsed = origJsonParse.call(this, text, reviver);
       try {
-        const { items } = parseBookmarksPayload(json);
-        if (!items.length) return;
-        sendScripts(false);
-        lastItemsAt = Date.now();
-        capturedTotal += items.length;
-        if (scrollTimer !== null) {
-          postBookmarksWithAck(items).then((ack) => {
-            scrollAddedTotal += ack.added;
-          });
-        } else {
-          post({ type: 'bookmarks', items });
+        if (
+          !ssrFirstPage &&
+          typeof text === 'string' &&
+          text.length > 200 &&
+          text.includes('bookmark_timeline') &&
+          isBookmarksPath(window.location.pathname) &&
+          parsed &&
+          typeof parsed === 'object'
+        ) {
+          const { items, bottom } = parseBookmarksPayload(parsed);
+          if (items.length > 0) {
+            ssrFirstPage = { items, bottom, consumed: false };
+            sendScripts(false);
+          }
         }
       } catch { /* ignore */ }
-    };
+      return parsed;
+    } as typeof JSON.parse;
 
     let template: { url: string; headers: Record<string, string> } | null = null;
     const normalizeHeaders = (h: any): Record<string, string> => {
@@ -85,12 +98,33 @@ export default defineContentScript({
     };
 
     const isBookmarksApi = (u: string) => isBookmarksGraphqlUrl(u, window.location.origin);
-    const resolveAbsoluteUrl = (u: string): string => {
+    const captureTemplate = (rawUrl: string, rawHeaders: unknown): string => {
+      let absUrl = rawUrl;
       try {
-        return new URL(u, window.location.origin).toString();
-      } catch {
-        return u;
+        absUrl = new URL(rawUrl, window.location.origin).toString();
+      } catch { /* keep rawUrl */ }
+      if (isBookmarksTemplateUrl(absUrl, window.location.origin)) {
+        template = { url: absUrl, headers: normalizeHeaders(rawHeaders) };
       }
+      return absUrl;
+    };
+
+    let syncing = false;
+    let stopRequested = false;
+    let wakeSleep: (() => void) | null = null;
+
+    const handleJson = (json: any, reqUrl?: string) => {
+      try {
+        const { items, bottom } = parseBookmarksPayload(json);
+        if (!items.length) return;
+        sendScripts(false);
+        if (syncing) {
+          const cacheKey = reqUrl ? (extractCursorFromUrl(reqUrl, window.location.origin) ?? '') : '';
+          interceptedPages.set(cacheKey, { items, bottom });
+        } else {
+          post({ type: 'bookmarks', items });
+        }
+      } catch { /* ignore */ }
     };
 
     const origFetch = window.fetch;
@@ -102,8 +136,8 @@ export default defineContentScript({
         const method = String(args[1]?.method || (req instanceof Request ? req.method : 'GET')).toUpperCase();
         if (url && method === 'GET' && isBookmarksApi(url) && res.ok) {
           const rawHeaders = args[1]?.headers ?? (req instanceof Request ? req.headers : undefined);
-          template = { url: resolveAbsoluteUrl(url), headers: normalizeHeaders(rawHeaders) };
-          res.clone().json().then(handleJson).catch(() => {});
+          const absUrl = captureTemplate(url, rawHeaders);
+          res.clone().json().then((json) => handleJson(json, absUrl)).catch(() => {});
         }
       } catch { /* ignore */ }
       return res;
@@ -129,14 +163,14 @@ export default defineContentScript({
         try {
           const meta = xhrMeta.get(this);
           if (meta && meta.method === 'GET' && isBookmarksApi(meta.url) && this.status >= 200 && this.status < 300) {
-            template = { url: resolveAbsoluteUrl(meta.url), headers: normalizeHeaders(meta.headers) };
+            const absUrl = captureTemplate(meta.url, meta.headers);
             const json =
               this.responseType === 'json'
                 ? this.response
                 : (this.responseType === '' || this.responseType === 'text')
-                  ? JSON.parse(this.responseText)
+                  ? origJsonParse(this.responseText)
                   : null;
-            if (json) handleJson(json);
+            if (json) handleJson(json, absUrl);
           }
         } catch { /* ignore */ }
       });
@@ -144,9 +178,6 @@ export default defineContentScript({
     };
 
     const INCREMENTAL_STOP_PAGES = 2;
-    let syncing = false;
-    let stopRequested = false;
-    let wakeSleep: (() => void) | null = null;
 
     const sleepAbortable = (ms: number) =>
       new Promise<void>((resolve) => {
@@ -162,113 +193,153 @@ export default defineContentScript({
       });
 
     const stopSync = () => {
-      if (!syncing && scrollTimer === null) return;
+      if (!syncing) return;
       stopRequested = true;
       syncing = false;
       wakeSleep?.();
-      if (scrollTimer !== null) {
-        clearInterval(scrollTimer);
-        scrollTimer = null;
-        post({ type: 'sync-state', state: 'stopped', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0 });
+    };
+
+    const waitForTemplateOrSsr = async (allowSsr: boolean, maxScrollMs: number): Promise<void> => {
+      const hasReady = () => Boolean(template || (allowSsr && ssrFirstPage && !ssrFirstPage.consumed));
+      if (hasReady()) return;
+
+      // Give initial page load a brief window before jumping scroll position
+      for (let i = 0; i < 10 && !hasReady() && !stopRequested; i++) {
+        await sleepAbortable(250);
+      }
+      if (hasReady() || stopRequested) return;
+
+      // Scroll to bottom to trigger Relay BookmarkTimeline page-2 request when SSR hydrated page 1
+      let didScroll = false;
+      const start = Date.now();
+      let lastScrollAt = 0;
+      while (!hasReady() && !stopRequested && Date.now() - start < maxScrollMs) {
+        const now = Date.now();
+        if (now - lastScrollAt >= 1000 && document.body) {
+          window.scrollTo(0, document.body.scrollHeight);
+          didScroll = true;
+          lastScrollAt = now;
+        }
+        await sleepAbortable(250);
+      }
+      if (didScroll && template) {
+        window.scrollTo(0, 0);
       }
     };
 
-    const scrollSync = () => {
-      scrollAddedTotal = 0;
-      post({ type: 'sync-state', state: 'start', mode: 'scroll' });
-      const started = Date.now();
-      lastItemsAt = started;
-      scrollTimer = window.setInterval(() => {
-        if (stopRequested) {
-          if (scrollTimer !== null) { clearInterval(scrollTimer); scrollTimer = null; }
-          syncing = false;
-          post({ type: 'sync-state', state: 'stopped', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0 });
-          return;
-        }
-        if (document.body) window.scrollTo(0, document.body.scrollHeight);
-        const now = Date.now();
-        if ((now - lastItemsAt > 8000 && now - started > 10000) || now - started > 15 * 60 * 1000) {
-          if (scrollTimer !== null) { clearInterval(scrollTimer); scrollTimer = null; }
-          syncing = false;
-          post({ type: 'sync-state', state: 'done', captured: capturedTotal, added: scrollAddedTotal, mode: 'scroll', pages: 0, stoppedEarly: false });
-        }
-      }, 1200);
-    };
-
     const deepSync = async (full = false) => {
-      let delegatedToScroll = false;
       let pages = 0;
       let captured = 0;
       let added = 0;
       let stoppedEarly = false;
-      let abortedReason: 'rate-limit' | 'network' | 'graphql' | null = null;
-      try {
-        post({ type: 'sync-state', state: 'start', mode: 'deep' });
-        sendScripts(true);
-        if (!template) window.scrollBy(0, window.innerHeight);
-        for (let i = 0; i < 24 && !template && !stopRequested; i++) await sleepAbortable(500);
-        if (stopRequested) {
-          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
-          return;
+      let abortedReason: 'rate-limit' | 'network' | 'graphql' | 'no-template' | null = null;
+      interceptedPages.clear();
+
+      const emitState = (state: string, extra?: Record<string, unknown>) =>
+        post({ type: 'sync-state', state, captured, added, pages, ...extra });
+
+      let cursor: string | null = null;
+      let retries = 0;
+      let emptyPages = 0;
+      let knownPages = 0;
+
+      const commitPage = async (items: TweetContent[]) => {
+        if (items.length) {
+          emptyPages = 0;
+          captured += items.length;
+          const ack = await postBookmarksWithAck(items);
+          added += ack.added;
+          knownPages = !full && ack.added === 0 ? knownPages + 1 : 0;
+        } else {
+          emptyPages++;
         }
-        if (!template) { delegatedToScroll = true; scrollSync(); return; }
+        pages++;
+        emitState('progress');
+      };
 
-        let cursor: string | null = null;
-        let retries = 0;
-        let emptyPages = 0;
-        let knownPages = 0;
+      try {
+        emitState('start');
+        sendScripts(true);
 
-        while (pages < 500 && syncing && !stopRequested) {
-          let res: Response;
-          try {
-            res = await origFetch(buildPageUrl(template.url, cursor), {
-              headers: template.headers,
-              credentials: 'include',
-            });
-          } catch {
-            abortedReason = 'network';
-            break;
+        await waitForTemplateOrSsr(true, 10_000);
+
+        // Step 1: Consume SSR-hydrated first page (newest bookmarks) before requesting page 2
+        let skipPagination = false;
+        if (!stopRequested && !template && ssrFirstPage && !ssrFirstPage.consumed) {
+          ssrFirstPage.consumed = true;
+          await commitPage(ssrFirstPage.items);
+          cursor = ssrFirstPage.bottom;
+          if (!stopRequested && cursor) {
+            await waitForTemplateOrSsr(false, 6_000);
           }
-          if (stopRequested) break;
-          if (res.status === 429) {
-            if (++retries > 3) { abortedReason = 'rate-limit'; break; }
-            const resetEpoch = Number(res.headers.get('x-rate-limit-reset'));
-            const headerDelta = Number.isFinite(resetEpoch) ? Math.ceil(resetEpoch - Date.now() / 1000) : NaN;
-            const waitSeconds = Number.isFinite(headerDelta) && headerDelta >= 15 && headerDelta <= 120 ? headerDelta : 60;
-            post({
-              type: 'sync-state',
-              state: 'waiting',
-              reasonCode: 'rate-limit',
-              waitSeconds,
-              retryAt: Date.now() + waitSeconds * 1000,
-              captured,
-              added,
-              pages,
-            });
-            await sleepAbortable(waitSeconds * 1000);
-            if (stopRequested || !syncing) break;
-            continue;
+          // Users with <= 20 bookmarks never trigger a page-2 request, so finish cleanly with SSR page 1
+          if (!cursor || !template) {
+            skipPagination = true;
           }
-          if (!res.ok) { delegatedToScroll = true; scrollSync(); return; }
-          const json = await res.json().catch(() => null);
-          if (!json || json.errors) { abortedReason = 'graphql'; break; }
+        }
 
-          retries = 0;
-          const { items, bottom } = parseBookmarksPayload(json);
-          if (items.length) {
-            emptyPages = 0;
-            captured += items.length;
-            const ack = await postBookmarksWithAck(items);
-            added += ack.added;
-            if (!full && ack.added === 0) {
-              knownPages++;
-            } else {
-              knownPages = 0;
-            }
+        if (!stopRequested && !skipPagination && !template) {
+          abortedReason = 'no-template';
+          skipPagination = true;
+        }
+
+        // Step 2: Replay BookmarkTimeline/Bookmarks cursor pages (reusing any intercepted cache hit)
+        while (!skipPagination && pages < 500 && syncing && !stopRequested) {
+          const cacheKey = cursor ?? '';
+          const cached = interceptedPages.get(cacheKey);
+          let items: TweetContent[];
+          let bottom: string | null;
+          let rawRem: string | null = null;
+          let usedCache = false;
+
+          if (cached) {
+            interceptedPages.delete(cacheKey);
+            items = cached.items;
+            bottom = cached.bottom;
+            usedCache = true;
           } else {
-            emptyPages++;
+            let res: Response;
+            try {
+              res = await origFetch(buildPageUrl(template!.url, cursor), {
+                headers: template!.headers,
+                credentials: 'include',
+              });
+            } catch {
+              abortedReason = 'network';
+              break;
+            }
+            if (stopRequested) break;
+            if (res.status === 429) {
+              if (++retries > 3) { abortedReason = 'rate-limit'; break; }
+              const resetEpoch = Number(res.headers.get('x-rate-limit-reset'));
+              const headerDelta = Number.isFinite(resetEpoch) ? Math.ceil(resetEpoch - Date.now() / 1000) : NaN;
+              const waitSeconds = Number.isFinite(headerDelta) && headerDelta >= 15 && headerDelta <= 120 ? headerDelta : 60;
+              emitState('waiting', {
+                reasonCode: 'rate-limit',
+                waitSeconds,
+                retryAt: Date.now() + waitSeconds * 1000,
+              });
+              await sleepAbortable(waitSeconds * 1000);
+              if (stopRequested || !syncing) break;
+              continue;
+            }
+            if (!res.ok) {
+              abortedReason = 'network';
+              break;
+            }
+            const json = await res.json().catch(() => null);
+            const parsed = json ? parseBookmarksPayload(json) : { items: [], bottom: null };
+            if (hasFatalGraphqlErrors(json, parsed.items.length, parsed.bottom)) {
+              abortedReason = 'graphql';
+              break;
+            }
+            retries = 0;
+            items = parsed.items;
+            bottom = parsed.bottom;
+            rawRem = res.headers.get('x-rate-limit-remaining');
           }
-          post({ type: 'sync-state', state: 'progress', pages: ++pages, captured, added });
+
+          await commitPage(items);
           if (stopRequested) break;
           if (!full && knownPages >= INCREMENTAL_STOP_PAGES) {
             stoppedEarly = true;
@@ -278,25 +349,22 @@ export default defineContentScript({
             break;
           }
           cursor = bottom;
-          const rawRem = res.headers.get('x-rate-limit-remaining');
-          const rem = rawRem !== null && rawRem !== '' ? Number(rawRem) : NaN;
-          await sleepAbortable(Number.isFinite(rem) && rem <= 10 ? 1200 + Math.random() * 800 : 350 + Math.random() * 350);
-        }
-        if (stopRequested) {
-          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
-        } else if (abortedReason) {
-          post({ type: 'sync-state', state: 'error', reasonCode: abortedReason, captured, added, mode: 'deep', pages });
-        } else {
-          post({ type: 'sync-state', state: 'done', captured, added, mode: 'deep', pages, stoppedEarly });
+          if (!usedCache) {
+            const rem = rawRem !== null && rawRem !== '' ? Number(rawRem) : NaN;
+            await sleepAbortable(Number.isFinite(rem) && rem <= 10 ? 1200 + Math.random() * 800 : 350 + Math.random() * 350);
+          }
         }
       } catch {
-        if (stopRequested) {
-          post({ type: 'sync-state', state: 'stopped', captured, added, mode: 'deep', pages });
-        } else {
-          post({ type: 'sync-state', state: 'error', reasonCode: 'network', captured, added, mode: 'deep', pages });
-        }
+        abortedReason = 'network';
       } finally {
-        if (!delegatedToScroll) syncing = false;
+        if (stopRequested) {
+          emitState('stopped');
+        } else if (abortedReason) {
+          emitState('error', { reasonCode: abortedReason });
+        } else {
+          emitState('done', { stoppedEarly });
+        }
+        syncing = false;
       }
     };
 
@@ -310,7 +378,6 @@ export default defineContentScript({
       } else if (data.type === 'start-sync' && !syncing) {
         syncing = true;
         stopRequested = false;
-        capturedTotal = 0;
         deepSync(Boolean(data.full));
       } else if (data.type === 'stop-sync') {
         stopSync();

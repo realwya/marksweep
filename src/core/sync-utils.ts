@@ -37,24 +37,61 @@ const BOOKMARKS_GRAPHQL_OPERATIONS: ReadonlySet<string> = new Set([
   'bookmarkTimelinesAllQuery',
 ]);
 
-const LEGACY_API_HOSTS: ReadonlySet<string> = new Set(['x.com', 'twitter.com']);
-const DIRECT_API_HOSTS: ReadonlySet<string> = new Set(['api.x.com', 'api.twitter.com']);
+const BOOKMARKS_TEMPLATE_OPERATIONS: ReadonlySet<string> = new Set([
+  'Bookmarks',
+  'BookmarkTimeline',
+  'bookmarkTimelinesAllQuery',
+]);
 
-export const isBookmarksGraphqlUrl = (raw: unknown, base = 'https://x.com'): boolean => {
-  if (typeof raw !== 'string' || !raw) return false;
+const matchBookmarksGraphqlOperation = (raw: unknown, base = 'https://x.com'): string | null => {
+  if (typeof raw !== 'string' || !raw) return null;
   try {
     const u = new URL(raw, base);
-    if (u.protocol !== 'https:') return false;
+    if (u.protocol !== 'https:') return null;
     let match: RegExpMatchArray | null = null;
-    if (LEGACY_API_HOSTS.has(u.hostname)) {
+    if (u.hostname === 'x.com') {
       match = u.pathname.match(/^\/i\/api\/graphql\/[^/]+\/([^/]+)\/?$/);
-    } else if (DIRECT_API_HOSTS.has(u.hostname)) {
+    } else if (u.hostname === 'api.x.com') {
       match = u.pathname.match(/^\/graphql\/[^/]+\/([^/]+)\/?$/);
     }
-    return Boolean(match && BOOKMARKS_GRAPHQL_OPERATIONS.has(match[1]));
+    return match?.[1] ?? null;
   } catch {
-    return false;
+    return null;
   }
+};
+
+export const isBookmarksGraphqlUrl = (raw: unknown, base = 'https://x.com'): boolean => {
+  const op = matchBookmarksGraphqlOperation(raw, base);
+  return Boolean(op && BOOKMARKS_GRAPHQL_OPERATIONS.has(op));
+};
+
+export const isBookmarksTemplateUrl = (raw: unknown, base = 'https://x.com'): boolean => {
+  const op = matchBookmarksGraphqlOperation(raw, base);
+  return Boolean(op && BOOKMARKS_TEMPLATE_OPERATIONS.has(op));
+};
+
+export const extractCursorFromUrl = (rawUrl: string, base = 'https://x.com'): string | null => {
+  if (!rawUrl) return null;
+  try {
+    const u = new URL(rawUrl, base);
+    const rawVars = u.searchParams.get('variables');
+    if (!rawVars) return null;
+    const parsed = JSON.parse(rawVars);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const cursor = (parsed as Record<string, unknown>).cursor;
+    return typeof cursor === 'string' && cursor ? cursor : null;
+  } catch {
+    return null;
+  }
+};
+
+export const hasFatalGraphqlErrors = (
+  json: unknown,
+  itemsCount: number,
+  bottom: string | null,
+): boolean => {
+  if (!json || typeof json !== 'object') return true;
+  return Boolean((json as Record<string, unknown>).errors) && itemsCount === 0 && !bottom;
 };
 
 export const isAbsTwimgJsUrl = (raw: unknown): raw is string => {
@@ -105,6 +142,3 @@ export const extractDeleteMutationInfo = (bundleSource: string): DeleteBookmarkM
 
   return null;
 };
-
-export const extractDeleteQueryId = (bundleSource: string): string | null =>
-  extractDeleteMutationInfo(bundleSource)?.queryId ?? null;

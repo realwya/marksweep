@@ -190,6 +190,13 @@ export const CompactRowAttachments = memo(function CompactRowAttachments({ item 
   const safeMedia = item.mediaUrls.map((u) => safeImageUrl(u)).filter((u): u is string => Boolean(u));
   if (!safeMedia.length && !item.card?.title && !item.quoted) return null;
   const cardHref = item.card?.title ? safeHttpUrl(item.card.url, item.tweetUrl) : null;
+  const cardBadge = item.card?.title ? (
+    <>
+      <Icon name="link" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+      <span className="truncate font-medium text-zinc-800">{item.card.title}</span>
+      {item.card.domain && <span className="shrink-0 text-zinc-400">· {item.card.domain}</span>}
+    </>
+  ) : null;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       {safeMedia.length > 0 && (
@@ -203,18 +210,14 @@ export const CompactRowAttachments = memo(function CompactRowAttachments({ item 
           )}
         </div>
       )}
-      {item.card?.title && (cardHref ? (
+      {cardBadge && (cardHref ? (
         <a href={cardHref} target="_blank" rel="noreferrer"
           className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100">
-          <Icon name="link" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <span className="truncate font-medium text-zinc-800">{item.card.title}</span>
-          {item.card.domain && <span className="shrink-0 text-zinc-400">· {item.card.domain}</span>}
+          {cardBadge}
         </a>
       ) : (
         <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-600">
-          <Icon name="link" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <span className="truncate font-medium text-zinc-800">{item.card.title}</span>
-          {item.card.domain && <span className="shrink-0 text-zinc-400">· {item.card.domain}</span>}
+          {cardBadge}
         </span>
       ))}
       {item.quoted && (

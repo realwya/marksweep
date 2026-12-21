@@ -11,6 +11,19 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 
 const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
+const firstNonEmpty = <T>(...lists: T[][]): T[] => lists.find((list) => list.length > 0) ?? [];
+
+const extractUser = (tw: UnknownRecord, fallbackHandle = 'i'): { handle: string; name: string; avatar: string } => {
+  const rawU = asRecord(asRecord(asRecord(tw.core)?.user_results)?.result);
+  const u = asRecord(rawU?.user) || rawU;
+  const ul = asRecord(u?.legacy);
+  const uCore = asRecord(u?.core);
+  const handle = asString(ul?.screen_name) || asString(uCore?.screen_name) || fallbackHandle;
+  const name = asString(ul?.name) || asString(uCore?.name) || handle;
+  const avatar = asString(ul?.profile_image_url_https) || asString(asRecord(u?.avatar)?.image_url);
+  return { handle, name, avatar };
+};
+
 const sliceByCodePoints = (text: string, indices: unknown): string => {
   if (!text || !Array.isArray(indices) || indices.length < 2) return '';
   const start = Number(indices[0]);
@@ -86,12 +99,11 @@ export function extractCard(tw: unknown): CardPreview | null {
   const rec = asRecord(tw);
   const card = asRecord(rec?.card);
   const legacyCard = asRecord(asRecord(rec?.legacy)?.card);
-  const bv =
-    asArray(asRecord(card?.legacy)?.binding_values).length > 0
-      ? asArray(asRecord(card?.legacy)?.binding_values)
-      : asArray(asRecord(legacyCard?.legacy)?.binding_values).length > 0
-        ? asArray(asRecord(legacyCard?.legacy)?.binding_values)
-        : asArray(card?.binding_values);
+  const bv = firstNonEmpty(
+    asArray(asRecord(card?.legacy)?.binding_values),
+    asArray(asRecord(legacyCard?.legacy)?.binding_values),
+    asArray(card?.binding_values),
+  );
   if (bv.length === 0) return null;
 
   const byKey = new Map<string, UnknownRecord>();
@@ -136,24 +148,14 @@ export function normalizeTweet(r: unknown, depth = 0, sortIndex?: string): Tweet
   const srcLg = hasRt ? rtLg : lg;
   const srcDetails = hasRt ? rtDetails : details;
 
-  const rawU = asRecord(asRecord(asRecord(srcTw.core)?.user_results)?.result);
-  const u = asRecord(rawU?.user) || rawU;
-  const ul = asRecord(u?.legacy);
-  const uCore = asRecord(u?.core);
-  const handle = asString(ul?.screen_name) || asString(uCore?.screen_name) || 'i';
-  const name = asString(ul?.name) || asString(uCore?.name) || handle;
-  const avatar = asString(ul?.profile_image_url_https) || asString(asRecord(u?.avatar)?.image_url);
+  const { handle, name, avatar } = extractUser(srcTw);
 
   const noteRes = asRecord(asRecord(asRecord(srcTw.note_tweet)?.note_tweet_results)?.result);
   const srcEntities = asRecord(srcLg?.entities);
   const mediaEntities2 = asArray(srcTw.media_entities2);
   const extMedia = asArray(asRecord(srcLg?.extended_entities)?.media);
   const entMedia = asArray(srcEntities?.media);
-  const media = mediaEntities2.length > 0
-    ? mediaEntities2
-    : extMedia.length > 0
-      ? extMedia
-      : entMedia;
+  const media = firstNonEmpty(mediaEntities2, extMedia, entMedia);
 
   const seenLinkUrls = new Set<string>();
   const rawUrls = [
@@ -171,12 +173,7 @@ export function normalizeTweet(r: unknown, depth = 0, sortIndex?: string): Tweet
     links.push({ url, expanded, display: asString(e?.display_url) || expanded });
   }
 
-  const rawOuterU = asRecord(asRecord(asRecord(tw.core)?.user_results)?.result);
-  const outerU = asRecord(rawOuterU?.user) || rawOuterU;
-  const outerHandle =
-    asString(asRecord(outerU?.legacy)?.screen_name) ||
-    asString(asRecord(outerU?.core)?.screen_name) ||
-    handle;
+  const outerHandle = hasRt ? extractUser(tw, handle).handle : handle;
   const tweetUrl = `https://x.com/${outerHandle}/status/${id}`;
 
   const rawFullText = asString(srcDetails?.full_text) || asString(srcLg?.full_text);
@@ -249,11 +246,7 @@ export function scanPayload(root: unknown): { found: Map<string, ScannedEntry>; 
     }
 
     const rec = node as UnknownRecord;
-    const ownSortIndex =
-      (typeof rec.sortIndex === 'string' && rec.sortIndex) ||
-      (typeof rec.sort_index === 'string' && rec.sort_index) ||
-      '';
-    const sortIndex = ownSortIndex || inheritedSortIndex;
+    const sortIndex = asString(rec.sortIndex) || asString(rec.sort_index) || inheritedSortIndex;
 
     const r = asRecord(rec.tweet_results)?.result;
     if (r) {
@@ -268,10 +261,7 @@ export function scanPayload(root: unknown): { found: Map<string, ScannedEntry>; 
     }
 
     if (!bottom) {
-      const entryId =
-        (typeof rec.entryId === 'string' && rec.entryId) ||
-        (typeof rec.entry_id === 'string' && rec.entry_id) ||
-        '';
+      const entryId = asString(rec.entryId) || asString(rec.entry_id);
       const content = asRecord(rec.content);
       const cursorType = asString(content?.cursor_type) || asString(content?.cursorType);
       if (entryId.startsWith('cursor-bottom') || cursorType.toLowerCase() === 'bottom') {
