@@ -16,6 +16,22 @@ export const formatLocaleTime = (ts: number, locale: Locale): string =>
       })
     : '';
 
+export const formatRelativeTime = (ts: number, locale: Locale, now = Date.now()): string => {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return locale === 'zh' ? '刚刚' : 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return locale === 'zh' ? `${diffMin} 分钟前` : `${diffMin} ${diffMin === 1 ? 'minute' : 'minutes'} ago`;
+  }
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    return locale === 'zh' ? `${diffHr} 小时前` : `${diffHr} ${diffHr === 1 ? 'hour' : 'hours'} ago`;
+  }
+  const diffDay = Math.floor(diffHr / 24);
+  return locale === 'zh' ? `${diffDay} 天前` : `${diffDay} ${diffDay === 1 ? 'day' : 'days'} ago`;
+};
+
 export const messages = {
   zh: {
     switchLangLabel: 'EN',

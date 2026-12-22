@@ -3,8 +3,8 @@
 @layer base {
   body {
     margin: 0;
-    background-color: #f7f8fa;
-    color: #0f1419;
+    background-color: #ffffff;
+    color: #202020;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
