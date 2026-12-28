@@ -5,16 +5,21 @@ import { useSyncStatus } from '../../src/core/useSyncStatus';
 import { useI18n } from '../../src/i18n/react';
 import BookmarkList from './BookmarkList';
 import CardDeck from './CardDeck';
-import { Icon } from './components/Icons';
+import { Icon, type IconName } from './components/Icons';
 import { useUnbookmarkQueue } from './useUnbookmarkQueue';
 
 type Tab = 'unprocessed' | 'read' | 'trash';
 
-const TABS = [
-  { key: 'unprocessed', label: 'tabUnprocessed', badge: 'bg-sky-100 text-sky-700', dot: 'bg-sky-500' },
-  { key: 'read', label: 'tabRead', badge: 'bg-emerald-100 text-emerald-700', dot: 'bg-emerald-500' },
-  { key: 'trash', label: 'tabTrash', badge: 'bg-rose-100 text-rose-700', dot: 'bg-rose-500' },
-] as const;
+const TABS: {
+  key: Tab;
+  label: 'tabUnprocessed' | 'tabRead' | 'tabTrash';
+  icon: IconName;
+  iconColor: string;
+}[] = [
+  { key: 'unprocessed', label: 'tabUnprocessed', icon: 'inbox', iconColor: 'text-[#0D74CE]' },
+  { key: 'read', label: 'tabRead', icon: 'read', iconColor: 'text-[#218358]' },
+  { key: 'trash', label: 'tabTrash', icon: 'trash', iconColor: 'text-[#CE2C31]' },
+];
 
 export default function App() {
   const { t, fmt, toggleLocale } = useI18n();
@@ -24,9 +29,17 @@ export default function App() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [deckResetKey, setDeckResetKey] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
   const queue = useUnbookmarkQueue();
 
   useEffect(() => { document.title = t.triagePageTitle; }, [t.triagePageTitle]);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!confirmClearOpen) return;
@@ -71,58 +84,89 @@ export default function App() {
     : (syncLaunching ? t.openingX : t.syncBookmarks);
 
   return (
-    <div className="min-h-screen bg-[#f7f8fa] text-zinc-900">
-      <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:grid sm:grid-cols-[1fr_auto_1fr]">
-          <div className="flex items-center gap-2 sm:justify-self-start">
+    <div className="min-h-screen bg-[#F9F9F9] text-[#202020]">
+      <header
+        className={`sticky top-0 z-20 border-b bg-[#F9F9F9]/90 backdrop-blur-md transition-colors ${
+          scrolled ? 'border-[#E8E8E8]' : 'border-transparent'
+        }`}
+      >
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-8 lg:grid lg:h-24 lg:grid-cols-[1fr_auto_1fr] lg:gap-4 lg:py-0 lg:px-10">
+          <div className="flex items-center gap-1 lg:justify-self-start">
             <img src="/icon.svg" alt="MarkSweep" className="h-8 w-8 shrink-0" />
-            <h1 className="text-[15px] font-bold tracking-tight text-zinc-950">MarkSweep</h1>
+            <h1 className="text-[18px] font-bold leading-[22px] tracking-tight text-black">MarkSweep</h1>
           </div>
 
           <nav aria-label={t.navAriaLabel}
-            className="order-3 flex w-full items-center justify-center rounded-xl bg-zinc-100/90 p-1 sm:order-2 sm:w-auto sm:justify-self-center">
+            className="order-3 flex w-full items-center justify-center gap-2 sm:gap-4 lg:order-2 lg:w-auto lg:justify-self-center">
             {TABS.map((item) => {
               const active = tab === item.key;
               const pulsing = item.key === 'trash' && queue.phase === 'running';
               return (
-                <button key={item.key} onClick={() => setTab(item.key)}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-all sm:flex-initial ${
-                    active ? 'bg-white text-zinc-950 shadow-xs ring-1 ring-zinc-950/5' : 'text-zinc-500 hover:text-zinc-800'
-                  }`}>
-                  <span className={`h-1.5 w-1.5 rounded-full transition-opacity ${item.dot} ${pulsing ? 'animate-pulse opacity-100' : active ? 'opacity-100' : 'opacity-40'}`} />
-                  <span>{t[item.label]}</span>
-                  <span className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums transition-colors ${
-                    active ? item.badge : 'bg-zinc-200/70 text-zinc-500'
-                  }`}>
-                    {counts ? counts[item.key] : '–'}
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  aria-current={active ? 'page' : undefined}
+                  aria-busy={pulsing || undefined}
+                  className={`relative flex w-[88px] shrink-0 cursor-pointer flex-col items-center justify-center overflow-hidden rounded-[12px] px-1.5 py-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#202020]/20 ${
+                    active
+                      ? 'bg-white shadow-[0_0_3px_rgba(0,0,0,0.05)] ring-[0.5px] ring-[#D9D9D9]'
+                      : pulsing
+                        ? 'bg-[#FFF7F7] ring-[0.5px] ring-[#FDBDBE] hover:bg-[#FFCDCE]/40'
+                        : 'bg-transparent hover:bg-[#F0F0F0]'
+                  }`}
+                >
+                  {pulsing && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 right-1.5 h-1.5 w-1.5 animate-pulse rounded-full bg-[#CE2C31]"
+                    />
+                  )}
+                  <span className={`flex flex-col items-center justify-center gap-2 transition-opacity ${active || pulsing ? 'opacity-100' : 'opacity-60'}`}>
+                    <span className="flex items-center gap-1 whitespace-nowrap">
+                      <Icon name={item.icon} className={`h-4 w-4 shrink-0 ${item.iconColor}`} />
+                      <span className="text-[14px] leading-4 text-[#202020]">{t[item.label]}</span>
+                    </span>
+                    <span className={`text-[20px] leading-6 tabular-nums text-[#202020] ${active ? 'font-bold' : 'font-normal'}`}>
+                      {counts ? counts[item.key] : '–'}
+                    </span>
                   </span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="order-2 flex items-center gap-2 sm:order-3 sm:justify-self-end">
-            <button type="button" onClick={() => setConfirmClearOpen(true)} disabled={queue.phase === 'running'}
-              title={t.clearLocalData} aria-label={t.clearLocalData}
-              className="rounded-xl border border-zinc-200 bg-white p-2 text-zinc-500 shadow-xs transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:pointer-events-none disabled:opacity-40">
-              <Icon name="clearData" className="h-4 w-4" />
+          <div className="order-2 flex items-center gap-2 sm:gap-3 lg:order-3 lg:gap-4 lg:justify-self-end">
+            <button
+              type="button"
+              onClick={handleSync}
+              className="inline-flex h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-full bg-[#202020] px-3 text-[14px] font-normal leading-[18px] text-white tabular-nums transition-colors hover:bg-[#646464] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#202020]/30 focus-visible:ring-offset-2"
+            >
+              {syncLabel}
             </button>
-            <button type="button" onClick={toggleLocale} title={t.switchLangTitle}
-              className="rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-xs font-semibold text-zinc-600 shadow-xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900">
-              {t.switchLangLabel}
+            <button
+              type="button"
+              onClick={() => setConfirmClearOpen(true)}
+              disabled={queue.phase === 'running'}
+              title={t.clearLocalData}
+              className="inline-flex h-8 cursor-pointer items-center justify-center whitespace-nowrap rounded-full border border-[#D9D9D9] bg-transparent px-3 text-[14px] font-normal leading-[18px] text-[#646464] transition-colors hover:bg-[#E0E0E0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#202020]/20 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-45"
+            >
+              {t.clearLocalData}
             </button>
-            <button onClick={handleSync}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all active:scale-[0.98] ${
-                liveSyncing ? 'bg-sky-600 hover:bg-sky-700' : 'bg-zinc-950 hover:bg-zinc-800'
-              }`}>
-              <Icon name="sync" className={`h-3.5 w-3.5 ${syncLaunching || liveSyncing ? 'animate-spin' : ''}`} />
-              <span className="tabular-nums">{syncLabel}</span>
+            <button
+              type="button"
+              onClick={toggleLocale}
+              title={t.switchLangTitle}
+              aria-label={t.switchLangTitle}
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#D9D9D9] bg-transparent text-[#646464] transition-colors hover:bg-[#E0E0E0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#202020]/20 focus-visible:ring-offset-2"
+            >
+              <Icon name="language" className="h-4 w-4" />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 py-6 sm:py-8">
+      <main className="mx-auto max-w-3xl px-4 pt-5 pb-8 sm:pt-9 sm:pb-10">
         <div className={tab === 'unprocessed' ? '' : 'hidden'}>
           <CardDeck key={deckResetKey} active={tab === 'unprocessed'} unprocessedCount={counts?.unprocessed} />
         </div>
@@ -130,20 +174,20 @@ export default function App() {
       </main>
 
       {confirmClearOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4 backdrop-blur-xs"
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#202020]/45 p-4 backdrop-blur-xs"
           onClick={() => !clearing && setConfirmClearOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="clear-data-title"
-            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl ring-1 ring-zinc-950/10"
+            className="w-full max-w-sm rounded-[24px] border border-[#D9D9D9] bg-white p-6 shadow-xl"
             onClick={(e) => e.stopPropagation()}>
-            <h2 id="clear-data-title" className="text-base font-bold text-zinc-950">{t.confirmClearTitle}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-zinc-600">{t.confirmClearDesc}</p>
+            <h2 id="clear-data-title" className="text-base font-bold text-[#202020]">{t.confirmClearTitle}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-[#646464]">{t.confirmClearDesc}</p>
             <div className="mt-5 flex items-center justify-end gap-2">
               <button type="button" onClick={() => setConfirmClearOpen(false)} disabled={clearing}
-                className="rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50">
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full border border-[#D9D9D9] bg-white px-4 text-sm font-normal text-[#646464] transition-colors hover:bg-[#E0E0E0] disabled:opacity-45">
                 {t.cancel}
               </button>
               <button type="button" onClick={handleClearAllData} disabled={clearing}
-                className="rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700 disabled:opacity-50">
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full bg-[#CE2C31] px-4 text-sm font-medium text-white transition-colors hover:bg-[#B8252A] disabled:opacity-45">
                 {t.confirmClearBtn}
               </button>
             </div>

@@ -20,16 +20,16 @@ type SwipeHint = '' | 'read' | 'trash' | 'skip' | 'undo';
 const MAX_UNDO_HISTORY = 100;
 
 const SWIPE_UI: Record<Exclude<SwipeHint, ''>, { ring: string; badge: string; icon: IconName; label: 'actionTrash' | 'actionRead' | 'actionSkip' | 'actionUndo' }> = {
-  trash: { ring: 'ring-2 ring-rose-500/70', badge: 'bottom-5 left-1/2 -translate-x-1/2 border-rose-500 text-rose-600', icon: 'trash', label: 'actionTrash' },
-  read: { ring: 'ring-2 ring-emerald-500/70', badge: 'top-5 left-1/2 -translate-x-1/2 border-emerald-500 text-emerald-600', icon: 'check', label: 'actionRead' },
-  skip: { ring: 'ring-2 ring-sky-500/70', badge: 'top-5 left-5 -rotate-12 border-sky-500 text-sky-600', icon: 'skip', label: 'actionSkip' },
-  undo: { ring: 'ring-2 ring-zinc-400/80', badge: 'top-5 right-5 rotate-12 border-zinc-500 text-zinc-700', icon: 'undo', label: 'actionUndo' },
+  trash: { ring: 'ring-2 ring-[#FDBDBE] border-[#FDBDBE]', badge: 'bottom-5 left-1/2 -translate-x-1/2 border-[#FDBDBE] bg-[#FFF7F7]/95 text-[#CE2C31]', icon: 'trash', label: 'actionTrash' },
+  read: { ring: 'ring-2 ring-[#ADDDC0] border-[#ADDDC0]', badge: 'top-5 left-1/2 -translate-x-1/2 border-[#ADDDC0] bg-[#F4FBF6]/95 text-[#218358]', icon: 'check', label: 'actionRead' },
+  skip: { ring: 'ring-2 ring-[#ACD8FC] border-[#ACD8FC]', badge: 'top-5 left-5 -rotate-12 border-[#ACD8FC] bg-[#E6F4FE]/95 text-[#0D74CE]', icon: 'skip', label: 'actionSkip' },
+  undo: { ring: 'ring-2 ring-[#D9D9D9]', badge: 'top-5 right-5 rotate-12 border-[#D9D9D9] bg-white/95 text-[#646464]', icon: 'undo', label: 'actionUndo' },
 };
 
 const ROUND_STATS = [
-  { key: 'read', label: 'statRead', color: 'text-emerald-600' },
-  { key: 'trash', label: 'statTrash', color: 'text-rose-600' },
-  { key: 'skip', label: 'statSkip', color: 'text-sky-600' },
+  { key: 'read', label: 'statRead', color: 'text-[#218358]' },
+  { key: 'trash', label: 'statTrash', color: 'text-[#CE2C31]' },
+  { key: 'skip', label: 'statSkip', color: 'text-[#0D74CE]' },
 ] as const;
 
 const trimActionsHistory = async () => {
@@ -58,6 +58,8 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [stackSize, setStackSize] = useState(0);
   const [sessionStats, setSessionStats] = useState({ read: 0, trash: 0, skip: 0 });
+  const [expanded, setExpanded] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
 
   const itemsRef = useRef<BookmarkItem[] | null>(null);
   const posRef = useRef(0);
@@ -69,6 +71,7 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
   const undoingRef = useRef(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
   const flyTimerRef = useRef<number | null>(null);
   const dragStart = useRef<{ x: number; y: number } | null>(null);
@@ -131,15 +134,38 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
 
   const current = items && pos < items.length ? items[pos] : null;
   const next = items && pos + 1 < items.length ? items[pos + 1] : null;
-  const hasThird = Boolean(items && pos + 2 < items.length);
 
   useEffect(() => {
+    setExpanded(false);
+    setIsOverflowing(false);
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = 0;
     el.classList.remove('is-scrolling');
     if (scrollTimerRef.current !== null) { clearTimeout(scrollTimerRef.current); scrollTimerRef.current = null; }
   }, [current?.tweetId]);
+
+  const checkOverflow = useCallback(() => {
+    if (expanded) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const overflowing = el.scrollHeight > el.clientHeight + 4;
+    setIsOverflowing((prev) => (prev === overflowing ? prev : overflowing));
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!active || expanded || !current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(checkOverflow);
+    const ro = new ResizeObserver(() => checkOverflow());
+    ro.observe(el);
+    if (contentRef.current) ro.observe(contentRef.current);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [active, expanded, current?.tweetId, checkOverflow]);
 
   useEffect(() => {
     if (!next) return;
@@ -284,43 +310,42 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
 
   if (!items) {
     return (
-      <div className="mx-auto max-w-xl animate-pulse rounded-3xl bg-white p-6 shadow-sm ring-1 ring-zinc-950/5">
+      <div className="mx-auto w-full max-w-[592px] animate-pulse rounded-[24px] border border-[#D9D9D9] bg-white p-6 shadow-[0_2px_4px_rgba(0,0,0,0.06)]">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-full bg-zinc-200" />
+          <div className="h-11 w-11 rounded-full bg-[#E8E8E8]" />
           <div className="flex-1 space-y-2">
-            <div className="h-3.5 w-32 rounded bg-zinc-200" />
-            <div className="h-3 w-48 rounded bg-zinc-100" />
+            <div className="h-3.5 w-32 rounded bg-[#E8E8E8]" />
+            <div className="h-3 w-48 rounded bg-[#F0F0F0]" />
           </div>
         </div>
         <div className="mt-5 space-y-2.5">
-          <div className="h-3.5 w-full rounded bg-zinc-100" />
-          <div className="h-3.5 w-5/6 rounded bg-zinc-100" />
-          <div className="h-3.5 w-2/3 rounded bg-zinc-100" />
+          <div className="h-3.5 w-full rounded bg-[#F0F0F0]" />
+          <div className="h-3.5 w-5/6 rounded bg-[#F0F0F0]" />
+          <div className="h-3.5 w-2/3 rounded bg-[#F0F0F0]" />
         </div>
-        <div className="mt-5 h-44 w-full rounded-xl bg-zinc-100" />
+        <div className="mt-5 h-44 w-full rounded-xl bg-[#F0F0F0]" />
       </div>
     );
   }
 
   if (items.length === 0) {
     return (
-      <div className="mx-auto max-w-lg rounded-3xl bg-white p-10 text-center shadow-sm ring-1 ring-zinc-950/5">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-sky-50 text-sky-600 ring-1 ring-sky-500/15">
+      <div className="mx-auto max-w-lg rounded-[24px] border border-[#D9D9D9] bg-white p-10 text-center shadow-[0_2px_4px_rgba(0,0,0,0.06)]">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ACD8FC] bg-[#E6F4FE] text-[#0D74CE]">
           <Icon name="inbox" className="h-7 w-7" />
         </div>
-        <h2 className="mt-4 text-lg font-bold tracking-tight text-zinc-950">{t.emptyDeckTitle}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-500">{t.emptyDeckDesc}</p>
+        <h2 className="mt-4 text-lg font-bold tracking-tight text-[#202020]">{t.emptyDeckTitle}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#646464]">{t.emptyDeckDesc}</p>
         <div className="mt-6 flex items-center justify-center gap-3">
           {stackSize > 0 && (
-            <button onClick={undo}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-700 transition-colors hover:bg-zinc-50">
+            <button type="button" onClick={undo}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#D9D9D9] bg-white px-4 text-sm font-normal text-[#646464] transition-colors hover:bg-[#E0E0E0]">
               <Icon name="undo" className="h-4 w-4" />
               <span>{t.undoLast}</span>
             </button>
           )}
-          <button onClick={() => chrome.runtime.sendMessage({ kind: 'start-sync' })}
-            className="inline-flex items-center gap-2 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:bg-zinc-800 active:scale-[0.98]">
-            <Icon name="sync" className="h-4 w-4" />
+          <button type="button" onClick={() => chrome.runtime.sendMessage({ kind: 'start-sync' })}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-full bg-[#202020] px-5 text-sm font-normal text-white transition-colors hover:bg-[#646464] active:scale-[0.98]">
             <span>{t.syncBookmarks}</span>
           </button>
         </div>
@@ -330,32 +355,32 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
 
   if (!current) {
     return (
-      <div className="mx-auto max-w-lg rounded-3xl bg-white p-10 text-center shadow-sm ring-1 ring-zinc-950/5">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/15">
+      <div className="mx-auto max-w-lg rounded-[24px] border border-[#D9D9D9] bg-white p-10 text-center shadow-[0_2px_4px_rgba(0,0,0,0.06)]">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-[#ADDDC0] bg-[#F4FBF6] text-[#218358]">
           <Icon name="sparkles" className="h-7 w-7" />
         </div>
-        <h2 className="mt-4 text-lg font-bold tracking-tight text-zinc-950">{t.roundDoneTitle}</h2>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-500">{t.roundDoneDesc}</p>
+        <h2 className="mt-4 text-lg font-bold tracking-tight text-[#202020]">{t.roundDoneTitle}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#646464]">{t.roundDoneDesc}</p>
         {(sessionStats.read > 0 || sessionStats.trash > 0 || sessionStats.skip > 0) && (
-          <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl bg-zinc-50 p-3 ring-1 ring-zinc-950/5">
+          <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl border border-[#E8E8E8] bg-[#F9F9F9] p-3">
             {ROUND_STATS.map((s) => (
               <div key={s.key}>
                 <div className={`text-lg font-bold tabular-nums ${s.color}`}>{sessionStats[s.key]}</div>
-                <div className="text-[11px] text-zinc-500">{t[s.label]}</div>
+                <div className="text-[11px] text-[#646464]">{t[s.label]}</div>
               </div>
             ))}
           </div>
         )}
         <div className="mt-6 flex items-center justify-center gap-3">
           {stackSize > 0 && (
-            <button onClick={undo}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-700 transition-colors hover:bg-zinc-50">
+            <button type="button" onClick={undo}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full border border-[#D9D9D9] bg-white px-4 text-sm font-normal text-[#646464] transition-colors hover:bg-[#E0E0E0]">
               <Icon name="undo" className="h-4 w-4" />
               <span>{t.undoLast}</span>
             </button>
           )}
-          <button onClick={() => load(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:bg-zinc-800 active:scale-[0.98]">
+          <button type="button" onClick={() => load(true)}
+            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-[#202020] px-5 text-sm font-normal text-white transition-colors hover:bg-[#646464] active:scale-[0.98]">
             <span>{t.reloadDeck}</span>
           </button>
         </div>
@@ -364,39 +389,33 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
   }
 
   const hintUi = swipeHint ? SWIPE_UI[swipeHint] : null;
-  const dockActions: { label: string; shortcuts: [string, string]; size: 'sm' | 'lg'; icon: IconName; onClick: () => void; color: string; disabled?: boolean }[] = [
-    { label: t.actionUndo, shortcuts: ['←', 'Z'], size: 'sm', icon: 'undo', onClick: undo, disabled: stackSize === 0, color: 'border-zinc-200 text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900' },
-    { label: t.actionTrash, shortcuts: ['↑', 'D'], size: 'lg', icon: 'trash', onClick: () => act('trash'), color: 'border-rose-200 text-rose-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700' },
-    { label: t.actionRead, shortcuts: ['↓', 'K'], size: 'lg', icon: 'check', onClick: () => act('read'), color: 'border-emerald-200 text-emerald-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700' },
-    { label: t.actionSkip, shortcuts: ['→', 'J'], size: 'sm', icon: 'skip', onClick: () => act('skip'), color: 'border-sky-200 text-sky-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700' },
-  ];
+  const prevAction = { label: t.actionUndo, shortcuts: ['←', 'Z'] as [string, string], onClick: undo, disabled: stackSize === 0, color: 'border-[#D9D9D9] bg-white text-[#646464] hover:bg-[#E0E0E0]' };
+  const deleteAction = { label: t.actionTrash, shortcuts: ['↑', 'D'] as [string, string], onClick: () => act('trash'), color: 'border-[#FDBDBE] bg-[#FFF7F7] text-[#CE2C31] hover:bg-[#FFCDCE]' };
+  const readAction = { label: t.actionRead, shortcuts: ['↓', 'K'] as [string, string], onClick: () => act('read'), color: 'border-[#ADDDC0] bg-[#F4FBF6] text-[#218358] hover:bg-[#C4E8D1]' };
+  const nextAction = { label: t.actionSkip, shortcuts: ['→', 'J'] as [string, string], onClick: () => act('skip'), color: 'border-[#ACD8FC] bg-[#E6F4FE] text-[#0D74CE] hover:bg-[#C2E5FF]' };
 
   return (
     <div className="select-none">
-      <div className="mx-auto mb-4 flex max-w-xl items-center gap-3">
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200/80">
-          <div className="h-full rounded-full bg-zinc-900 transition-all duration-300" style={{ width: `${Math.round(((pos + 1) / items.length) * 100)}%` }} />
+      <div className="mx-auto mb-4 flex w-full max-w-[600px] items-center gap-4 sm:mb-[18px] sm:gap-6">
+        <div className="h-[6px] flex-1 overflow-hidden rounded-full bg-[#E8E8E8]">
+          <div className="h-full rounded-full bg-[#202020] transition-all duration-300" style={{ width: `${Math.round(((pos + 1) / items.length) * 100)}%` }} />
         </div>
-        <span className="shrink-0 text-xs font-semibold tabular-nums text-zinc-500">
-          {pos + 1} <span className="font-normal text-zinc-400">/ {items.length}</span>
+        <span className="shrink-0 whitespace-nowrap text-[14px] leading-[18px] tabular-nums text-[#646464]">
+          {pos + 1} / {items.length}
         </span>
       </div>
 
-      <div className="relative mx-auto max-w-xl pb-4">
-        {hasThird && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-6 top-5 bottom-0 rounded-3xl bg-white/60 shadow-xs ring-1 ring-zinc-950/[0.04]" />
-        )}
-
+      <div className="relative mx-auto w-full max-w-[592px] pb-[9px]">
         {next && (
           <div key={next.tweetId} aria-hidden="true"
-            className={`pointer-events-none absolute inset-x-0 top-0 bottom-4 overflow-hidden rounded-3xl bg-white p-5 sm:p-6 shadow-sm ring-1 ring-zinc-950/[0.05] transition-[transform,opacity] duration-200 ease-out ${
-              fly ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-2.5 scale-[0.96] opacity-75'
+            className={`pointer-events-none absolute inset-x-0 top-0 bottom-[9px] origin-bottom overflow-hidden rounded-[24px] border border-[#D9D9D9] bg-white p-5 sm:p-6 transition-[transform,opacity] duration-200 ease-out ${
+              fly ? 'translate-y-0 scale-100 opacity-100 shadow-[0_2px_4px_rgba(0,0,0,0.15)]' : 'translate-y-[9px] scale-x-[0.9189] scale-y-[0.9423] opacity-70'
             }`}>
-            <div className={`flex items-start gap-3 transition-opacity duration-200 ${fly ? 'opacity-100' : 'opacity-60'}`}>
+            <div className={`flex items-start gap-3 transition-opacity duration-200 ${fly ? 'opacity-100' : 'opacity-0'}`}>
               <Avatar src={next.authorAvatar} name={next.authorName} size="lg" />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[15px] font-bold text-zinc-950">{next.authorName}</div>
-                <div className="truncate text-xs text-zinc-500">@{next.authorHandle}</div>
+                <div className="truncate text-[15px] font-bold text-[#202020]">{next.authorName}</div>
+                <div className="truncate text-xs text-[#646464]">@{next.authorHandle}</div>
               </div>
             </div>
           </div>
@@ -405,7 +424,7 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
         <div
           key={current.tweetId}
           ref={cardRef}
-          className={`relative cursor-grab overflow-hidden rounded-3xl bg-white shadow-[0_12px_36px_-12px_rgba(15,20,25,0.12),0_2px_8px_-2px_rgba(15,20,25,0.06)] ring-1 ring-zinc-950/[0.07] will-change-transform transition-[transform,opacity] duration-200 active:cursor-grabbing ${hintUi?.ring || ''} ${fly ? `card-fly-${fly}` : ''}`}
+          className={`relative cursor-grab overflow-hidden rounded-[24px] border border-[#D9D9D9] bg-white shadow-[0_2px_4px_rgba(0,0,0,0.15)] will-change-transform transition-[transform,opacity] duration-200 active:cursor-grabbing ${hintUi?.ring || ''} ${fly ? `card-fly-${fly}` : ''}`}
           onPointerDown={(e) => {
             if (fly || e.button !== 0) return;
             if ((e.target as HTMLElement | null)?.closest('a, button')) return;
@@ -473,46 +492,92 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
             }
           }}
         >
-          <div ref={scrollRef} onScroll={handleCardScroll} className="card-scroll max-h-[calc(100vh-300px)] min-h-[220px] overflow-y-auto p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <Avatar src={current.authorAvatar} name={current.authorName} size="lg" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[15px] font-bold text-zinc-950">{current.authorName}</div>
-                <div className="truncate text-xs text-zinc-500">@{current.authorHandle} · {formatTime(current.createdAt)}</div>
+          <div
+            ref={scrollRef}
+            onScroll={handleCardScroll}
+            onLoadCapture={checkOverflow}
+            className={`min-h-[220px] pt-5 pl-5 sm:pt-6 sm:pl-6 ${
+              expanded
+                ? 'pr-5 pb-5 sm:pr-6 sm:pb-6'
+                : `card-scroll max-h-[min(416px,calc(100vh-340px))] overflow-y-scroll pr-[10px] sm:pr-[14px] ${isOverflowing ? 'pb-14' : 'pb-5 sm:pb-6'}`
+            }`}
+          >
+            <div ref={contentRef}>
+              <div className="flex items-start gap-3">
+                <Avatar src={current.authorAvatar} name={current.authorName} size="lg" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-bold text-[#202020]">{current.authorName}</div>
+                  <div className="truncate text-xs text-[#646464]">@{current.authorHandle} · {formatTime(current.createdAt)}</div>
+                </div>
+                {safeHttpUrl(current.tweetUrl) && (
+                  <a href={safeHttpUrl(current.tweetUrl)!} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#D9D9D9] bg-[#F9F9F9] px-2.5 py-1 text-xs font-medium text-[#646464] transition-colors hover:bg-[#F0F0F0] hover:text-[#202020]">
+                    <span>{t.original}</span>
+                    <Icon name="externalLink" className="h-3 w-3" />
+                  </a>
+                )}
               </div>
-              {safeHttpUrl(current.tweetUrl) && (
-                <a href={safeHttpUrl(current.tweetUrl)!} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900">
-                  <span>{t.original}</span>
-                  <Icon name="externalLink" className="h-3 w-3" />
-                </a>
+
+              {hasVisibleText(current.text, current.mediaLinks) && (
+                <p className="mt-3.5 whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#202020] select-text">
+                  <RichText text={current.text} links={current.links} mediaLinks={current.mediaLinks} />
+                </p>
               )}
+              <MediaGrid urls={current.mediaUrls} onPreview={setPreviewUrl} />
+              {current.quoted && <QuotedTweet quoted={current.quoted} onPreview={setPreviewUrl} />}
+              {current.card && <LinkCard card={current.card} fallbackUrl={current.tweetUrl} />}
             </div>
 
-            {hasVisibleText(current.text, current.mediaLinks) && (
-              <p className="mt-3.5 whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-zinc-900 select-text">
-                <RichText text={current.text} links={current.links} mediaLinks={current.mediaLinks} />
-              </p>
+            {expanded && isOverflowing && (
+              <div className="mt-4 flex justify-center border-t border-[#E8E8E8] pt-3">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    setExpanded(false);
+                    scrollRef.current?.scrollTo({ top: 0 });
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[#D9D9D9] bg-white px-3 text-xs font-medium text-[#646464] transition-colors hover:bg-[#F0F0F0] hover:text-[#202020]"
+                >
+                  <span>{t.collapseCard}</span>
+                  <Icon name="chevronUp" className="h-3.5 w-3.5" />
+                </button>
+              </div>
             )}
-            <MediaGrid urls={current.mediaUrls} onPreview={setPreviewUrl} />
-            {current.quoted && <QuotedTweet quoted={current.quoted} onPreview={setPreviewUrl} />}
-            {current.card && <LinkCard card={current.card} fallbackUrl={current.tweetUrl} />}
           </div>
 
+          {!expanded && isOverflowing && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center bg-gradient-to-t from-white via-white/95 to-transparent pt-8 pb-3">
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setExpanded(true)}
+                className="pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[#D9D9D9] bg-white px-3 text-xs font-medium text-[#646464] shadow-xs transition-colors hover:bg-[#F0F0F0] hover:text-[#202020]"
+              >
+                <span>{t.expandCard}</span>
+                <Icon name="chevronDown" className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {hintUi && (
-            <div className={`pointer-events-none absolute flex items-center gap-1.5 rounded-xl border-[2.5px] bg-white/90 px-3.5 py-1.5 text-base font-extrabold tracking-wide shadow-md backdrop-blur-xs ${hintUi.badge}`}>
-              <Icon name={hintUi.icon} className="h-5 w-5" />
+            <div className={`pointer-events-none absolute flex items-center gap-1.5 rounded-full border-2 px-4 py-1.5 text-sm font-bold tracking-wide shadow-md backdrop-blur-xs ${hintUi.badge}`}>
+              <Icon name={hintUi.icon} className="h-4 w-4" />
               <span>{t[hintUi.label]}</span>
             </div>
           )}
         </div>
       </div>
 
-      <div className="mx-auto mt-5 flex max-w-xl flex-col items-center gap-3.5">
-        <div className="flex items-start justify-center gap-3 sm:gap-6">
-          {dockActions.map((a) => <ActionButton key={a.icon} {...a} />)}
+      <div className="mx-auto mt-7 flex w-full max-w-[592px] items-center justify-center sm:mt-[39px]">
+        <div className="flex items-center justify-center gap-2 sm:gap-4">
+          <ActionButton {...prevAction} />
+          <div className="flex flex-col items-center gap-7 sm:gap-12">
+            <ActionButton {...deleteAction} />
+            <ActionButton {...readAction} />
+          </div>
+          <ActionButton {...nextAction} />
         </div>
-        <p className="text-xs text-zinc-500">{t.dragHint}</p>
       </div>
 
       <ImageLightbox url={previewUrl} onClose={() => setPreviewUrl(null)} />
@@ -521,25 +586,25 @@ export default function CardDeck({ active = true, unprocessedCount }: { active?:
 }
 
 const ActionButton = memo(function ActionButton({
-  label, shortcuts: [k1, k2], size, icon, onClick, color, disabled,
+  label, shortcuts: [k1, k2], onClick, color, disabled,
 }: {
-  label: string; shortcuts: [string, string]; size: 'sm' | 'lg'; icon: IconName;
-  onClick: () => void; color: string; disabled?: boolean;
+  label: string; shortcuts: [string, string]; onClick: () => void; color: string; disabled?: boolean;
 }) {
   return (
-    <div className={`flex min-w-[72px] flex-col items-center ${disabled ? 'opacity-45' : ''}`}>
-      <div className="flex h-16 items-center justify-center">
-        <button type="button" onClick={onClick} disabled={disabled} title={`${label} (${k1} / ${k2})`} aria-label={`${label} (${k1} / ${k2})`}
-          className={`flex items-center justify-center rounded-full border bg-white shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md active:scale-95 disabled:pointer-events-none ${size === 'lg' ? 'h-16 w-16' : 'h-13 w-13'} ${color}`}>
-          <Icon name={icon} className={size === 'lg' ? 'h-6 w-6' : 'h-5 w-5'} />
-        </button>
-      </div>
-      <span className="mt-2 text-sm font-semibold leading-tight text-zinc-800">{label}</span>
-      <div className="mt-1 flex items-center gap-1">
-        <kbd className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-md border border-zinc-300/90 bg-white px-1.5 font-sans text-xs font-semibold leading-none text-zinc-700 shadow-[0_1px_0_rgba(0,0,0,0.08)]">{k1}</kbd>
-        <span aria-hidden="true" className="text-[11px] text-zinc-400">/</span>
-        <kbd className="inline-flex h-5 min-w-[22px] items-center justify-center rounded-md border border-zinc-300/90 bg-white px-1.5 font-sans text-xs font-semibold leading-none text-zinc-700 shadow-[0_1px_0_rgba(0,0,0,0.08)]">{k2}</kbd>
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={`${label} (${k1} / ${k2})`}
+      aria-label={`${label} (${k1} / ${k2})`}
+      className={`flex h-10 w-[104px] shrink-0 cursor-pointer items-center justify-between rounded-full border px-2.5 text-[14px] font-normal leading-[18px] transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#202020]/20 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-45 sm:w-[120px] sm:px-4 ${color}`}
+    >
+      <span className="whitespace-nowrap">{label}</span>
+      <span className="font-keycap inline-flex h-5 min-w-[32px] shrink-0 items-center justify-center gap-[1px] whitespace-nowrap rounded-[2px] border border-[#D9D9D9] bg-white px-1 text-[12px] leading-4 text-[#646464] shadow-[inset_0_-2px_0_#D9D9D9]">
+        <span>{k1}</span>
+        <span aria-hidden="true" className="text-[8px] leading-[10px] text-black/30">/</span>
+        <span>{k2}</span>
+      </span>
+    </button>
   );
 });

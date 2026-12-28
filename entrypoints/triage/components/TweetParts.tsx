@@ -55,7 +55,7 @@ export const RichText = memo(function RichText({
         const href = l ? safeHttpUrl(l.expanded) : null;
         return l && href ? (
           <a key={i} href={href} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}
-            className="break-all font-normal text-sky-600 underline-offset-2 hover:text-sky-700 hover:underline">
+            className="break-all font-normal text-[#0D74CE] underline-offset-2 hover:text-[#0D74CE]/80 hover:underline">
             {l.display}
           </a>
         ) : <span key={i}>{p}</span>;
@@ -76,7 +76,7 @@ export const Avatar = memo(function Avatar({
   const cls = AVATAR_SIZES[size];
   if (!safeSrc || failed) {
     return (
-      <div className={`flex shrink-0 items-center justify-center rounded-full bg-zinc-200 font-semibold text-zinc-600 ring-1 ring-zinc-950/5 ${cls}`} aria-hidden="true">
+      <div className={`flex shrink-0 items-center justify-center rounded-full bg-[#E8E8E8] font-semibold text-[#646464] ring-1 ring-[#D9D9D9]/60 ${cls}`} aria-hidden="true">
         {(name || '?').trim().slice(0, 1).toUpperCase()}
       </div>
     );
@@ -84,7 +84,7 @@ export const Avatar = memo(function Avatar({
   return (
     <img src={safeSrc} referrerPolicy="no-referrer" loading={lazy ? 'lazy' : undefined} decoding="async"
       draggable={false} onError={() => setFailed(true)}
-      className={`shrink-0 rounded-full bg-zinc-100 object-cover ring-1 ring-zinc-950/5 ${cls}`} alt="" />
+      className={`shrink-0 rounded-full bg-[#F0F0F0] object-cover ring-1 ring-[#D9D9D9]/60 ${cls}`} alt="" />
   );
 });
 
@@ -96,8 +96,8 @@ export const MediaGrid = memo(function MediaGrid({
 
   const n = shown.length;
   const wrapCls = n === 1
-    ? 'mt-3 overflow-hidden rounded-xl border border-zinc-200/80 bg-zinc-100'
-    : `mt-3 grid grid-cols-2 gap-1 overflow-hidden rounded-xl border border-zinc-200/80 bg-zinc-100 ${n === 3 ? 'h-64 grid-rows-2' : ''}`;
+    ? 'mt-3 overflow-hidden rounded-xl border border-[#D9D9D9] bg-[#F0F0F0]'
+    : `mt-3 grid grid-cols-2 gap-1 overflow-hidden rounded-xl border border-[#D9D9D9] bg-[#F0F0F0] ${n === 3 ? 'h-64 grid-rows-2' : ''}`;
 
   return (
     <div className={wrapCls}>
@@ -106,7 +106,7 @@ export const MediaGrid = memo(function MediaGrid({
           ? 'max-h-80 w-full cursor-zoom-in object-cover transition-transform duration-200 hover:scale-[1.01]'
           : n === 3
             ? `${i === 0 ? 'row-span-2 ' : ''}h-full w-full cursor-zoom-in object-cover`
-            : `w-full cursor-zoom-in bg-zinc-100 object-cover ${n === 2 ? 'h-52' : 'h-36'}`;
+            : `w-full cursor-zoom-in bg-[#F0F0F0] object-cover ${n === 2 ? 'h-52' : 'h-36'}`;
         return (
           <img key={i} src={u} referrerPolicy="no-referrer" decoding="async" draggable={false}
             onPointerDown={(e) => e.stopPropagation()}
@@ -125,21 +125,21 @@ export const LinkCard = memo(function LinkCard({
   if (!card.title && !safeThumb && !card.description) return null;
   const href = safeHttpUrl(card.url, fallbackUrl);
   const inner = (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50/70 transition-colors hover:border-zinc-300 hover:bg-zinc-50">
+    <div className="overflow-hidden rounded-xl border border-[#D9D9D9] bg-[#F9F9F9] transition-colors hover:border-[#CECECE] hover:bg-[#F0F0F0]">
       {safeThumb && (
         <img src={safeThumb} referrerPolicy="no-referrer" decoding="async" draggable={false}
-          className={`w-full bg-zinc-100 object-cover ${compact ? 'max-h-36' : 'max-h-44'}`} alt="" onError={hideOnError} />
+          className={`w-full bg-[#F0F0F0] object-cover ${compact ? 'max-h-36' : 'max-h-44'}`} alt="" onError={hideOnError} />
       )}
       <div className={compact ? 'p-2.5' : 'p-3'}>
         {card.domain && (
-          <div className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+          <div className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-[#646464]">
             <Icon name="link" className="h-3 w-3 shrink-0" />
             <span className="truncate">{card.domain}</span>
           </div>
         )}
-        {card.title && <div className={`line-clamp-2 font-semibold text-zinc-900 ${compact ? 'text-xs' : 'text-sm'}`}>{card.title}</div>}
+        {card.title && <div className={`line-clamp-2 font-semibold text-[#202020] ${compact ? 'text-xs' : 'text-sm'}`}>{card.title}</div>}
         {card.description && (
-          <p className={`mt-0.5 line-clamp-2 text-xs text-zinc-500 ${compact ? '' : 'leading-relaxed'}`}>{card.description}</p>
+          <p className={`mt-0.5 line-clamp-2 text-xs text-[#646464] ${compact ? '' : 'leading-relaxed'}`}>{card.description}</p>
         )}
       </div>
     </div>
@@ -159,23 +159,23 @@ export const QuotedTweet = memo(function QuotedTweet({
   const quotedHref = safeHttpUrl(quoted.tweetUrl);
   return (
     <div onPointerDown={(e) => e.stopPropagation()}
-      className="mt-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 transition-colors hover:border-zinc-300">
+      className="mt-3 rounded-xl border border-[#D9D9D9] bg-[#F9F9F9] p-3.5 transition-colors hover:border-[#CECECE]">
       <div className="flex items-center gap-2">
         <Avatar src={quoted.authorAvatar} name={quoted.authorName} size="sm" />
         <div className="min-w-0 flex-1 truncate">
-          <span className="text-[13px] font-semibold text-zinc-900">{quoted.authorName}</span>
-          <span className="ml-1.5 text-xs text-zinc-500">@{quoted.authorHandle} · {formatTime(quoted.createdAt)}</span>
+          <span className="text-[13px] font-semibold text-[#202020]">{quoted.authorName}</span>
+          <span className="ml-1.5 text-xs text-[#646464]">@{quoted.authorHandle} · {formatTime(quoted.createdAt)}</span>
         </div>
         {quotedHref && (
           <a href={quotedHref} target="_blank" rel="noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-900">
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#D9D9D9] bg-white px-2 py-0.5 text-[11px] font-medium text-[#646464] transition-colors hover:bg-[#F0F0F0] hover:text-[#202020]">
             <span>{t.original}</span>
             <Icon name="externalLink" className="h-2.5 w-2.5" />
           </a>
         )}
       </div>
       {hasVisibleText(quoted.text, quoted.mediaLinks) && (
-        <p className="mt-2 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-zinc-800 select-text">
+        <p className="mt-2 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-[#202020] select-text">
           <RichText text={quoted.text} links={quoted.links} mediaLinks={quoted.mediaLinks} />
         </p>
       )}
@@ -192,9 +192,9 @@ export const CompactRowAttachments = memo(function CompactRowAttachments({ item 
   const cardHref = item.card?.title ? safeHttpUrl(item.card.url, item.tweetUrl) : null;
   const cardBadge = item.card?.title ? (
     <>
-      <Icon name="link" className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-      <span className="truncate font-medium text-zinc-800">{item.card.title}</span>
-      {item.card.domain && <span className="shrink-0 text-zinc-400">· {item.card.domain}</span>}
+      <Icon name="link" className="h-3.5 w-3.5 shrink-0 text-[#646464]" />
+      <span className="truncate font-medium text-[#202020]">{item.card.title}</span>
+      {item.card.domain && <span className="shrink-0 text-[#646464]">· {item.card.domain}</span>}
     </>
   ) : null;
   return (
@@ -203,27 +203,27 @@ export const CompactRowAttachments = memo(function CompactRowAttachments({ item 
         <div className="flex items-center gap-1.5">
           {safeMedia.slice(0, 3).map((u, i) => (
             <img key={i} src={u} referrerPolicy="no-referrer" loading="lazy" decoding="async"
-              className="h-12 w-12 rounded-lg border border-zinc-200/80 bg-zinc-100 object-cover" alt="" onError={hideOnError} />
+              className="h-12 w-12 rounded-lg border border-[#D9D9D9] bg-[#F0F0F0] object-cover" alt="" onError={hideOnError} />
           ))}
           {safeMedia.length > 3 && (
-            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-500">+{safeMedia.length - 3}</span>
+            <span className="rounded-md bg-[#F0F0F0] px-1.5 py-0.5 text-[11px] font-medium text-[#646464]">+{safeMedia.length - 3}</span>
           )}
         </div>
       )}
       {cardBadge && (cardHref ? (
         <a href={cardHref} target="_blank" rel="noreferrer"
-          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100">
+          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#D9D9D9] bg-[#F9F9F9] px-2.5 py-1 text-xs text-[#646464] transition-colors hover:border-[#CECECE] hover:bg-[#F0F0F0]">
           {cardBadge}
         </a>
       ) : (
-        <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-600">
+        <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#D9D9D9] bg-[#F9F9F9] px-2.5 py-1 text-xs text-[#646464]">
           {cardBadge}
         </span>
       ))}
       {item.quoted && (
-        <span className="inline-flex max-w-full items-center gap-1 rounded-lg bg-zinc-100/80 px-2 py-1 text-xs text-zinc-500">
-          <span className="shrink-0 text-zinc-400">{t.quote}</span>
-          <span className="truncate font-medium text-zinc-700">@{item.quoted.authorHandle}</span>
+        <span className="inline-flex max-w-full items-center gap-1 rounded-lg bg-[#F0F0F0] px-2 py-1 text-xs text-[#646464]">
+          <span className="shrink-0 opacity-75">{t.quote}</span>
+          <span className="truncate font-medium text-[#202020]">@{item.quoted.authorHandle}</span>
         </span>
       )}
     </div>
@@ -245,9 +245,9 @@ export function ImageLightbox({ url, onClose }: { url: string | null; onClose: (
   if (!safeUrl) return null;
   return (
     <div role="dialog" aria-modal="true" aria-label={t.closePreview}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 p-4 backdrop-blur-xs" onClick={onClose}>
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#202020]/80 p-4 backdrop-blur-xs" onClick={onClose}>
       <button type="button" onClick={onClose} aria-label={t.closePreview}
-        className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20">
+        className="absolute top-4 right-4 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20">
         <Icon name="close" className="h-5 w-5" />
       </button>
       <img src={safeUrl} referrerPolicy="no-referrer" className="max-h-[88vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"

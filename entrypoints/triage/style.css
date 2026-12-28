@@ -1,9 +1,22 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Paper Mono Keycaps";
+  src: url("./assets/paper-mono-keycaps.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+002F, U+0044, U+004A, U+004B, U+005A, U+2190-2193;
+}
+
+.font-keycap {
+  font-family: "Paper Mono Keycaps", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 @layer base {
   body {
-    background-color: #f7f8fa;
-    color: #0f1419;
+    background-color: #f9f9f9;
+    color: #202020;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -22,5 +35,5 @@
   background-clip: content-box;
   border-radius: 9999px;
 }
-.card-scroll.is-scrolling::-webkit-scrollbar-thumb { background-color: rgba(15, 20, 25, 0.22); }
-.card-scroll.is-scrolling::-webkit-scrollbar-thumb:hover { background-color: rgba(15, 20, 25, 0.36); }
+.card-scroll.is-scrolling::-webkit-scrollbar-thumb { background-color: rgba(32, 32, 32, 0.2); }
+.card-scroll.is-scrolling::-webkit-scrollbar-thumb:hover { background-color: rgba(32, 32, 32, 0.34); }
