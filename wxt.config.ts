@@ -5,7 +5,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   vite: () => ({ plugins: [tailwindcss()] }),
   manifest: {
-    name: 'MarkSweep(Redesign)',
+    name: 'MarkSweep',
     description: 'Garbage collection for your X bookmarks.',
     permissions: ['storage', 'unlimitedStorage'],
     host_permissions: ['https://x.com/*', 'https://api.x.com/*', 'https://abs.twimg.com/*'],
