@@ -8,7 +8,7 @@
 
 **本地优先、零 API 费用**——直接复用浏览器登录态，所有数据不出本机。
 
-<img width="5760" height="3240" alt="MarkSweep min" src="https://github.com/user-attachments/assets/007a898b-69cc-43e0-831e-c8e658b16321" />
+<img width="5760" height="3240" alt="MarkSweep" src="https://github.com/user-attachments/assets/b56174ca-b3ed-4374-bba8-6cdad32662ce" />
 
 
 ## 核心功能
