@@ -8,7 +8,7 @@ A Chrome extension for triaging X bookmarks Tinder-style: sync everything locall
 
 **Local-first, zero API cost** — reuses your existing browser session; no data ever leaves your device.
 
-<img width="5760" height="3240" alt="MarkSweep min" src="https://github.com/user-attachments/assets/563820b2-8d67-4006-b1e3-0c6e6a4df705" />
+<img width="5760" height="3240" alt="MarkSweep" src="https://github.com/user-attachments/assets/0d9656a0-7450-4efe-ae57-85a1e8ce8223" />
 
 
 ## Features
